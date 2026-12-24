@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#070b1e">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>SLOP CITY</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--o:#ff8a2b;--t:#2ff3e0;--m:#ff3fa4;--v:#a98bff;--a:#ffc65c;--ink:#070b1e;
+--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--ink);color:#eaf2ff;touch-action:none;
+font:600 14px/1.25 ui-monospace,Menlo,Consolas,"Roboto Mono",monospace;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#boot{position:fixed;inset:0;display:grid;place-items:center;color:var(--t);pointer-events:none}
+#err{position:fixed;left:calc(8px + var(--sl));bottom:calc(8px + var(--sb));max-width:min(420px,80vw);max-height:30vh;overflow:auto;z-index:99;
+display:none;background:#2a0716ee;border:1px solid var(--m);border-radius:8px;padding:8px 10px;font-size:11px;white-space:pre-wrap;word-break:break-word}
+.hide{display:none!important}
+
+/* title */
+#title{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:safe center;gap:14px;overflow:auto;touch-action:pan-y;
+padding:calc(16px + var(--st)) calc(16px + var(--sr)) calc(16px + var(--sb)) calc(16px + var(--sl));text-align:center;
+background:radial-gradient(90% 60% at 50% 105%,#ff3fa455,transparent),radial-gradient(70% 50% at 15% 0,#2ff3e033,transparent),linear-gradient(#070b1ee6,#0d1440b0)}
+.logo{font-family:"Arial Black",Impact,"Roboto Black",sans-serif;font-weight:900;line-height:.86;transform:rotate(-4deg) skewX(-6deg);font-size:min(21vw,25vh,150px)}
+.logo .l1{display:flex;justify-content:center;align-items:center;color:var(--o);letter-spacing:-.03em;
+text-shadow:0 -.035em 0 #fff,.02em .02em 0 #c4501a,.04em .04em 0 #a63e14,.06em .06em 0 #7d2b12,.08em .08em 0 #531a12,0 0 .4em #ff8a2b88}
+.bot{position:relative;width:.74em;height:.68em;margin:0 .06em;background:linear-gradient(#ffa552,#f0701a);border-radius:.13em;border-top:.05em solid #fff;box-shadow:.08em .08em 0 #531a12,0 0 .35em #ff8a2b88}
+.bot:before{content:"";position:absolute;left:.09em;right:.09em;top:.13em;height:.3em;border-radius:.07em;background:radial-gradient(circle at 28% 50%,var(--t) 0 .065em,transparent .075em),radial-gradient(circle at 72% 50%,var(--t) 0 .065em,transparent .075em),#101735;animation:blink 4s infinite}
+.bot:after{content:"";position:absolute;left:50%;top:-.23em;width:.045em;height:.19em;background:#cfd8ff;box-shadow:0 -.05em 0 .03em var(--m)}
+.logo .l2{font-size:.72em;letter-spacing:.2em;margin:.14em -.2em 0 0;color:#e9fffc;text-shadow:0 0 .05em #fff,0 0 .16em var(--t),0 0 .42em var(--t),0 0 .8em #13a;animation:flick 5s infinite}
+@keyframes blink{0%,94%,100%{filter:none}96%,98%{filter:brightness(.35)}}
+@keyframes flick{0%,62%,65%,68%,100%{opacity:1}63%,67%{opacity:.35}}
+.tag{color:#c9d4ff;font-size:13px;max-width:44ch}
+#title form{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+#title input{width:210px;height:56px;padding:0 14px;font:inherit;font-size:16px;color:#fff;background:#0b1233d9;border:2px solid var(--t);border-radius:10px;outline:none;-webkit-user-select:text;user-select:text;touch-action:auto}
+#title input:focus{box-shadow:0 0 0 3px #2ff3e055}
+#title button{height:56px;padding:0 34px;font:900 22px "Arial Black",Impact,sans-serif;letter-spacing:.06em;color:#1b0b02;background:linear-gradient(#ffb765,#ff7a1a);border:0;border-radius:10px;box-shadow:0 5px 0 #8a3410,0 0 26px #ff8a2b77;cursor:pointer}
+#title button:active{transform:translateY(4px);box-shadow:0 1px 0 #8a3410}
+#skins{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;max-width:min(560px,94vw)}
+#title #skins button{position:relative;width:46px;height:46px;padding:0;border:2px solid #ffffff44;border-radius:10px;box-shadow:none}
+#title #skins button[aria-checked=true]{border-color:#fff;box-shadow:0 0 0 3px var(--t),0 0 16px var(--t)}
+#skins i{position:absolute;left:8px;right:8px;top:12px;height:14px;border-radius:4px;box-shadow:0 0 0 3px #101735;pointer-events:none}
+#skinname{font-size:12px;color:var(--t)}
+#alltime{display:flex;flex-direction:column;gap:4px;padding:8px 14px;width:min(280px,84vw);background:#0b1233d9;border:2px solid var(--t);border-radius:10px;font-size:12px;color:#cfe0ff;text-shadow:none}
+#alltime b{font-size:11px;letter-spacing:.08em;color:var(--t)}
+#alltime>div{display:flex;justify-content:space-between;gap:14px}
+#alltime em{font-style:normal;color:#9dffb0}
+#title #crowd{height:44px;padding:0 18px;font-size:14px;color:var(--t);background:#0b1233d9;border:2px solid var(--t);box-shadow:none}
+.keys{font-size:11px;color:#93a1d8}
+.fine{font-size:12px;color:var(--a)}
+
+/* hud */
+#hud{position:fixed;inset:0;z-index:10;pointer-events:none;text-shadow:0 1px 3px #000b}
+#touch{position:fixed;inset:0;z-index:5;touch-action:none}
+#tl{position:absolute;left:calc(12px + var(--sl));top:calc(10px + var(--st));width:128px}
+#mini{width:128px;height:128px;display:block;border-radius:50%;box-shadow:0 0 0 3px #0b1233,0 0 0 5px var(--t),0 0 18px #2ff3e066}
+#dist{margin-top:9px;text-align:center;font-size:11px;color:var(--t);text-transform:uppercase}
+#net{text-align:center;font-size:10px;color:#aeb9e8;margin-top:2px}
+#fps{margin-top:4px;text-align:center;font:800 13px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.06em;color:#7ee787}
+#tr{position:absolute;right:calc(12px + var(--sr));top:calc(10px + var(--st));width:158px;text-align:right}
+#cash{font-size:22px;font-weight:900;color:#9dffb0}
+.hp{height:11px;margin:4px 0 6px;background:#0b1233cc;border:1px solid #ffffff55;border-radius:3px;overflow:hidden}
+.hp i{display:block;height:100%;background:linear-gradient(90deg,#ff4d5e,var(--o));transform-origin:0 50%}
+#ban{font-size:10px;letter-spacing:.05em;color:#c9d4ff}
+#ban .bars{display:flex;gap:4px;margin:3px 0}
+#ban .bars b{flex:1;height:13px;background:#0b1233cc;border:1px solid #a98bff88;transform:skewX(-14deg);overflow:hidden}
+#ban .bars i{display:block;height:100%;transform:scaleX(0);transform-origin:0 50%;background:repeating-linear-gradient(115deg,var(--m) 0 6px,var(--v) 6px 12px)}
+#ban.hot .bars{animation:hot .7s infinite alternate}
+@keyframes hot{to{filter:brightness(1.7)}}
+#wep{margin-top:5px;font-size:13px}
+#board{margin-top:6px;font-size:11px;background:#070b1e99;border-radius:4px;padding:3px 6px}
+#board div{display:flex;justify-content:space-between;gap:8px}
+#board span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#board b{flex:none}
+#board .me{color:var(--a)}
+#feed{margin-top:6px;font-size:11px;color:#dfe6ff}
+#feed div{background:#070b1e99;border-radius:4px;padding:2px 6px;margin-top:3px;overflow-wrap:anywhere}
+#toasts{position:absolute;left:50%;top:calc(24% + var(--st));transform:translateX(-50%);width:min(340px,56vw);display:flex;flex-direction:column;align-items:center;gap:6px}
+#toasts div{background:#0b1233d9;border-left:4px solid var(--o);border-radius:5px;padding:7px 12px;font-size:13px;overflow-wrap:anywhere;animation:pop .2s}
+@keyframes pop{from{opacity:0;transform:translateY(-8px)}}
+#speed{position:absolute;left:50%;bottom:calc(14px + var(--sb));transform:translateX(-50%);font-size:30px;font-weight:900;color:var(--a);text-align:center}
+#speed small{display:block;font-size:10px;color:#dfe6ff}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;box-shadow:0 0 0 2px #0007;opacity:.75}
+#hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(circle,transparent 45%,#ff1f4bb0)}
+#dead{position:fixed;inset:0;z-index:20;pointer-events:none;display:grid;place-content:center;gap:10px;text-align:center;padding:24px;background:#12030ccc}
+#dead h1{margin:0;font:900 min(11vw,64px)/1 "Arial Black",Impact,sans-serif;color:var(--m);text-shadow:3px 0 0 var(--t),-3px 0 0 #5b2bff}
+#dead p{margin:0;font-size:15px}
+#dead small{color:#b7a9d8}
+
+/* touch controls */
+#stick{position:absolute;width:116px;height:116px;margin:-58px;border-radius:50%;border:2px solid #ffffff55;background:#0b123355;pointer-events:none;left:calc(84px + var(--sl));top:calc(100% - 88px - var(--sb));opacity:.5}
+#stick.on{opacity:1}
+#stick i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px;border-radius:50%;background:#ff8a2bcc;border:2px solid #fff9}
+#btns{position:absolute;right:calc(14px + var(--sr));bottom:calc(14px + var(--sb))}
+#btns button{position:absolute;padding:0;border-radius:50%;border:2px solid #ffffff77;background:#0b123399;color:#fff;font:900 12px ui-monospace,monospace;touch-action:none}
+#btns button.dn{background:#ff8a2bd9;transform:scale(.94)}
+#btns .fire{right:0;bottom:0;width:88px;height:88px;font-size:16px;border-color:var(--m);background:#ff3fa455}
+#btns .jump{right:100px;bottom:0;width:72px;height:72px}
+#btns .car{right:8px;bottom:100px;width:68px;height:68px}
+#btns .car.near{border-color:var(--t);box-shadow:0 0 16px var(--t);color:var(--t)}
+#btns .swap{right:92px;bottom:84px;width:58px;height:58px}
+#btns .horn{right:84px;bottom:152px;width:58px;height:58px}
+body:not(.touch) #stick,body:not(.touch) #btns{display:none}
+@media (orientation:portrait){#toasts{left:calc(12px + var(--sl,0px));top:calc(200px + var(--st));transform:none;width:calc(100vw - 200px);align-items:flex-start}}
+@media (max-height:420px){#title{gap:9px}.logo{font-size:min(14vw,25vh)}#tl,#mini{width:112px}#mini{height:112px}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="boot">booting SL-0P...</div>
+<div id="err" role="alert"></div>
+<script>
+// Inline and first, so it also catches modules that fail to load.
+(function(){
+  var box=document.getElementById('err'),n=0;
+  function show(m){ if(n++>5)return; box.style.display='block'; box.textContent+=(box.textContent?'\n':'segfault in the slop (tap to hide)\n')+String(m).slice(0,300); }
+  window.addEventListener('error',function(e){
+    if(e.message) show(e.message+' @ '+String(e.filename||'').split('/').pop()+':'+e.lineno);
+    else if(e.target&&e.target.src) show('could not load '+e.target.src.split('/').pop());
+  },true);
+  window.addEventListener('unhandledrejection',function(e){ var r=e.reason; show(r&&r.message||r); });
+  box.addEventListener('click',function(){ box.style.display='none'; box.textContent=''; n=0; });
+})();
+</script>
+<script type="module" src="./main.js?v=15"></script>
+</body>
+</html>
