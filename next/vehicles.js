@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { toCreasedNormals } from './BufferGeometryUtils.js';
 
 const LANE = 3.5, FAR = 150, MAXCARS = 480, NEARMAX = 20;
-const RUSH = [200, 320, 450]; // AI cars in RUSH HOUR (G.crowd 5); about what the streets nearby can hold
+const RUSH = [80, 125, 170]; // AI cars in RUSH HOUR (G.crowd 5): busy, but the junctions still flow
 const TRAFFIC = [30, 50, 70], DETAIL = [16, 26, 34]; // by G.quality: AI cars, full model distance
 const WINTER = { truck: 0.45, plough: 0.85 }; // share of the grip loss in snow that heavy cars do not feel
 const WARM = 0xffe6bd, RED = 0xff1a14, AMB = 0xffa040, VIO = 0x8a4dff;
@@ -120,14 +120,15 @@ class Builder {
   }
   // seats, wheel and a driver, sitting on the left; y = seat cushion height
   inside(y, z, x = 0.36, driver = true) {
+    this.seat = [x, y, z];
     if (this.far) return this;
     for (const e of [-1, 1]) this.box(e * x, y, z - 0.28, 0.46, 0.56, 0.14, SEAT, { ti: 0.05, b: -0.1, f: 0.12 }).box(e * x, y + 0.58, z - 0.38, 0.24, 0.15, 0.08, SEAT, { ti: 0.03 });
-    this.box(x, y + 0.26, z + 0.38, 0.34, 0.03, 0.05, BLACK).box(0, y + 0.14, z + 0.6, x * 3.2, 0.14, 0.3, BLACK, { b: 0.1 });
+    this.box(0, y + 0.14, z + 0.6, x * 3.2, 0.14, 0.3, BLACK, { b: 0.1 });
     if (driver) this.box(x, y + 0.02, z - 0.12, 0.42, 0.48, 0.24, COAT, { ti: 0.08, f: 0.04, b: 0.04 }).ball(x, y + 0.63, z - 0.1, 0.095, 0.13, 0.115, SKIN).ball(x, y + 0.69, z - 0.12, 0.11, 0.09, 0.125, COAT)
       .box(x + 0.17, y + 0.2, z + 0.12, 0.08, 0.08, 0.46, COAT).box(x - 0.17, y + 0.2, z + 0.12, 0.08, 0.08, 0.46, COAT);
     return this;
   }
-  mirrors(x, y, z, s = 1) { if (!this.far) for (const e of [-1, 1]) this.box(e * (x + 0.02), y - 0.01, z, 0.12, 0.03, 0.05, TRIM).ball(e * (x + 0.12 * s), y + 0.05 * s, z, 0.1 * s, 0.07 * s, 0.06, PT).recess(2, -e * (x + 0.12 * s), y + 0.05 * s, 0.056 - z, 0.13 * s, 0.09 * s, 0.004, TRIM, GLOSS); return this; }
+  mirrors(x, y, z, s = 1) { this.mir = [x + 0.12 * s, y + 0.05 * s, z, s]; if (!this.far) for (const e of [-1, 1]) this.box(e * (x + 0.02), y - 0.01, z, 0.12, 0.03, 0.05, TRIM).ball(e * (x + 0.12 * s), y + 0.05 * s, z, 0.1 * s, 0.07 * s, 0.06, PT).recess(2, -e * (x + 0.12 * s), y + 0.05 * s, 0.056 - z, 0.13 * s, 0.09 * s, 0.004, TRIM, GLOSS); return this; }
   lamps(H, T) { // [u, y, n, w, h, skew]
     for (const e of [-1, 1]) {
       this.recess(0, e * H[0], H[1], H[2], H[3], H[4], 0.05, TRIM, HEAD, e * H[5]);
@@ -270,7 +271,7 @@ export function createVehicles(G) {
     if (!g) {
       const b = new Builder(far);
       if (kind === 'wheel') b.wheel();
-      else { const s = KINDS[kind], o = { ...s, wz: [...new Set(s.wheels.map(w => w[1]))], wy: s.r, R: s.arch || s.r + 0.065 }; b.hull(o).cabin(o); s.build(b); if (far) b.discs(s); }
+      else { const s = KINDS[kind], o = { ...s, wz: [...new Set(s.wheels.map(w => w[1]))], wy: s.r, R: s.arch || s.r + 0.065 }; b.hull(o).cabin(o); s.build(b); s.seat = b.seat; s.mir = b.mir; if (far) b.discs(s); }
       shapes.set(k, g = b.done());
     }
     return g;
@@ -317,7 +318,7 @@ export function createVehicles(G) {
   const GN = MAXCARS * 6, glows = inst(new THREE.PlaneGeometry(1, 1), add(soft), GN);
   // light on the road in front of the car, canvas top = bumper
   const beamMap = canvas(64, 64, x => {
-    const g = x.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, 'rgba(255,236,205,.05)'); g.addColorStop(0.25, 'rgba(255,236,205,.12)'); g.addColorStop(1, 'rgba(255,236,205,0)'); x.fillStyle = g;
+    const g = x.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, 'rgba(255,236,205,.025)'); g.addColorStop(0.25, 'rgba(255,236,205,.06)'); g.addColorStop(1, 'rgba(255,236,205,0)'); x.fillStyle = g;
     for (let i = 0; i < 9; i++) { const a = 5 + i * 1.2, b = 10 + i * 2.6; x.beginPath(); x.moveTo(32 - a, 0); x.lineTo(32 + a, 0); x.lineTo(32 + b, 64); x.lineTo(32 - b, 64); x.fill(); }
   });
   const beams = inst(new THREE.PlaneGeometry(6.5, 14).rotateX(-Math.PI / 2), add(beamMap), MAXCARS);
@@ -389,7 +390,7 @@ export function createVehicles(G) {
     const v = { pos: new THREE.Vector3(x, 0, z), h, speed: 0, hp: s.hp, kind, name: s.name, mesh: new THREE.Object3D(), driver: null, radius: (s.hw + s.hl) / 2, halfW: s.hw, halfL: s.hl, dead: false, maxSpeed: s.max,
       spec: s, paint: new THREE.Color(paint[Math.random() * paint.length | 0]), seed: Math.random(), plate: Math.random() * 16 | 0, dentA: [0, 0, 0, 0], dentB: [0, 0, 0, 0], broken: 0, gear: 0, shift: 0, rev: 0, ax: 0, yawR: 0, sf: 0, sfV: 0, sr: 0, srV: 0,
       hold: -1, holdT: 0, src: -1, turnTo: 0, yielding: false, yieldT: 0,
-      vx: 0, vz: 0, steer: 0, spin: 0, roll: 0, pitch: 0, rollV: 0, by: 0, drift: 0, slip: 0, loose: 0, boost: 0, brk: 0, scrT: 0, wait: 0, jam: 0, dodge: 0, tries: 0, ahead: null, role: 0, wheelA: 0, burn: 0, deadT: 0, byPlayer: false, puffT: 0, skidT: 0, hitT: 0,
+      vx: 0, vz: 0, steer: 0, spin: 0, roll: 0, pitch: 0, rollV: 0, by: 0, drift: 0, slip: 0, loose: 0, boost: 0, nos: 1, nosOn: false, nosOff: false, brk: 0, scrT: 0, wait: 0, jam: 0, dodge: 0, tries: 0, ahead: null, role: 0, wheelA: 0, burn: 0, deadT: 0, byPlayer: false, puffT: 0, skidT: 0, hitT: 0,
       from: 0, to: 0, next: -1, gap: 99, think: Math.random() * 0.12, stuck: 0, ignore: 0, back: 0, panic: 0, direct: false, deployed: false, cruise: 9 + Math.random() * 4, grip: 1, wallT: 0, sprayT: 0 };
     v.mesh.position.copy(v.pos); v.mesh.rotation.y = h; list.push(v);
     return v;
@@ -442,7 +443,7 @@ export function createVehicles(G) {
   // ---------- damage ----------
   function hit(v, dmg, byPlayer) {
     if (!v || v.dead || !(dmg > 0)) return;
-    v.hp -= dmg; if (byPlayer) { v.byPlayer = true; v.panic = 6; }
+    v.hp -= dmg * (v.driver === 'player' ? 0.35 : 0.7); if (byPlayer) { v.byPlayer = true; v.panic = 6; }
     if (v.hp <= 0 && !v.burn) {
       v.hp = 0; v.burn = 3.6;
       if (v.driver === 'player') G.toast?.('ENGINE ON FIRE. Get out before exit code 137.');
@@ -490,23 +491,23 @@ export function createVehicles(G) {
     const s = v.spec, g = v.grip, mine = v.driver === 'player', slide = v.loose > 0;
     const max = v.maxSpeed * (1 - 0.25 * clamp((wSnow - 0.4) / 0.6, 0, 1) * (1 - (WINTER[v.kind] || 0))); // deep snow slows the wheels
     v.loose -= dt; v.boost -= dt;
-    v.steer += (steer - v.steer) * Math.min(1, dt * 10);
+    v.steer += (steer - v.steer) * Math.min(1, dt * 13); // the wheel answers the thumb sooner
     let f = Math.sin(v.h), c = Math.cos(v.h), vf = v.vx * f + v.vz * c, vl = -v.vx * c + v.vz * f;
     const a = Math.abs(vf), sp = Math.hypot(vf, vl);
     // the handbrake opens a slide; after release the rear tyres bite again over half a second
     v.drift = hand && sp > 7 && Math.abs(steer) > 0.25 ? 1 : Math.max(0, v.drift - dt * (hand ? 0.8 : 2.2 * g));
     const deep = v.drift > 0 ? clamp((-v.steer * vl / Math.max(sp, 1) - 0.55) / 0.35, 0, 1) : 0; // holds the angle, no spin-outs
     const load = 1 + clamp(-v.ax * 0.009, -0.08, 0.14); // braking loads the front axle: sharper turn-in, squat washes wide
-    let yaw = -v.steer * s.turn * Math.min(1, (v.drift > 0 ? sp : a) / 6) * (1 - 0.45 * Math.min(1, sp / max)) * (1 + 0.55 * v.drift) * (1 - deep) * (vf < 0 && !v.drift ? -1 : 1) * load;
+    let yaw = -v.steer * s.turn * Math.min(1, (v.drift > 0 ? sp : a) / 2.6) * (1 - 0.22 * Math.min(1, sp / max)) * (1 + 0.55 * v.drift) * (1 - deep) * (vf < 0 && !v.drift ? -1 : 1) * load;
     if (mine) {
-      const lim = s.mu * g * 0.93 * load / Math.max(a, 4) * (1 + 1.6 * v.drift); yaw = clamp(yaw, -lim, lim); // front tyres can not hold more than this
-      v.yawR += (yaw - v.yawR) * Math.min(1, dt * 11 / Math.sqrt(s.mass));
+      const lim = s.mu * g * 1.35 * load / Math.max(a, 3.2) * (1 + 1.6 * v.drift); yaw = clamp(yaw, -lim, lim); // front tyres can not hold more than this
+      v.yawR += (yaw - v.yawR) * Math.min(1, dt * 16 / Math.sqrt(s.mass));
     } else { const lim = g < 1 ? s.mu * g * 1.6 / Math.max(a, 4) : 99; v.yawR = clamp(yaw, -lim, lim); }
     v.h = wrap(v.h + (v.yawR + v.spin) * dt); v.spin *= Math.exp(-(slide ? 1.8 : 2 + 2 * g) * dt);
     f = Math.sin(v.h); c = Math.cos(v.h); vf = v.vx * f + v.vz * c; vl = -v.vx * c + v.vz * f;
-    const was = vf, top = max * (v.boost > 0 ? 1.12 : 1), r = clamp(vf / top, 0, 1);
+    const was = vf, top = max * (v.nosOn ? 1.45 : v.boost > 0 ? 1.12 : 1), r = clamp(vf / top, 0, 1);
     const pull = mine ? engine(v, vf, top, throttle, dt) : s.acc * (v.driver === 'ai' ? 1 - r : 1.25 * (1 - r * r));
-    if (throttle > 0) vf += (vf < -0.5 ? 20 * g : pull * (g + (1 - g) * r) * (v.boost > 0 ? 1.5 : 1) * (hand ? 0.45 : 1)) * throttle * dt; // slippery: the wheels spin at low speed
+    if (throttle > 0) vf += (vf < -0.5 ? 20 * g : pull * (g + (1 - g) * r) * (v.nosOn ? 2.2 : v.boost > 0 ? 1.5 : 1) * (hand ? 0.45 : 1)) * throttle * dt; // slippery: the wheels spin at low speed
     else if (throttle < 0) {
       if (vf > 0.6) vf = Math.max(0, vf + (mine ? 19 : 26) * g * throttle * dt);
       else if (v.driver === 'ai' && v.back <= 0) vf *= Math.exp(-8 * dt);
@@ -552,11 +553,18 @@ export function createVehicles(G) {
     const off = v.halfL - v.halfW;
     for (let e = 1; e > -2; e -= 2) {
       const ox = Math.sin(v.h) * off * e, oz = Math.cos(v.h) * off * e, px = v.pos.x + ox, pz = v.pos.z + oz;
-      V.set(px, 0, pz); if (!w.collide(V, v.halfW)) continue;
+      V.set(px, 0, pz); if (!w.collide(V, v.halfW, false, true)) continue; // cars meet the thin walls, so a hole is a way in
       let nx = V.x - px, nz = V.z - pz; const d = Math.hypot(nx, nz); if (d < 1e-4) continue;
-      v.pos.x += nx; v.pos.z += nz; nx /= d; nz /= d;
+      nx /= d; nz /= d;
       const wx = V.x - nx * v.halfW, wz = V.z - nz * v.halfW; // contact on the wall
       const vn = v.vx * nx + v.vz * nz;
+      if (vn < -9.2 && w.damage) { // fast enough into a house: the wall breaks and the car goes in through the hole
+        const force = 9 + (Math.min(2, v.halfW + 0.9) - .75) / .06; // a hole wide enough for this car
+        let broke = false;
+        try { broke = w.damage(wx, wz, nx, nz, force); } catch (err) { console.error('world.damage', err); }
+        if (broke) { v.vx *= .74; v.vz *= .74; crash(v, -vn, false, wx, wz); if (v.driver === 'player') { G.shake = Math.min(1.3, (G.shake || 0) + 0.22); G.audio?.play?.('boom', .45); } return; }
+      }
+      v.pos.x += nx * d; v.pos.z += nz * d;
       if (vn < 0) {
         const rx = ox - nx * v.halfW, rz = oz - nz * v.halfW, cr = rz * nx - rx * nz, m = v.spec.mass, hard = vn < -7, sp = Math.hypot(v.vx, v.vz);
         push(v, nx, nz, rx, rz, -vn * (hard ? 1 : 1.2) * m / (1 + cr * cr / v.spec.inertia * 0.3));
@@ -588,7 +596,8 @@ export function createVehicles(G) {
     const j = rel * (mine ? 1.4 : 1.2) / (1 / Ma + 1 / Mb + ca * ca / (Ma * a.spec.inertia) + cb * cb / (Mb * b.spec.inertia));
     push(a, nx, nz, ax, az, -j / ka); push(b, nx, nz, bx, bz, j / kb);
     const hx = a.pos.x + ax, hz = a.pos.z + az;
-    crash(a, rel * 1.4 * mb / t + 1, b.driver === 'player', hx, hz); crash(b, rel * 1.4 * ma / t + 1, a.driver === 'player', hx, hz);
+    const soft = o => mine && o === me && it.driver === 'mod' ? 0.45 : 1; // police rams bend your car, they do not finish it
+    crash(a, rel * 1.4 * mb / t * soft(a) + 1, b.driver === 'player', hx, hz); crash(b, rel * 1.4 * ma / t * soft(b) + 1, a.driver === 'player', hx, hz);
     if (!mine) { // a pushed car hands the free roll on to the car it touches, weaker each time
       const k = Math.min(0.3, Math.max(a.loose, b.loose)) - 0.08;
       if (k > 0 && a.driver !== 'mod' && b.driver !== 'mod') { a.loose = Math.max(a.loose, k); b.loose = Math.max(b.loose, k); }
@@ -605,7 +614,7 @@ export function createVehicles(G) {
   }
   function bodies(v) {
     const a = Math.abs(v.speed), P = G.player, ppl = G.people?.list, mine = v.driver === 'player';
-    if (ppl && a <= 5 && near(v) < 45) for (let i = 0; i < ppl.length; i++) { // people.js handles faster impacts
+    if (ppl && a <= (mine ? 0.8 : 5) && near(v) < 45) for (let i = 0; i < ppl.length; i++) { // people.js handles faster impacts
       const p = ppl[i]; if (!p || p.dead) continue;
       const dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z; if (dx * dx + dz * dz > 20) continue;
       local(v, p.pos.x, p.pos.z);
@@ -615,7 +624,9 @@ export function createVehicles(G) {
     if (!P.car && !P.dead) {
       local(v, P.pos.x, P.pos.z);
       if (Math.abs(LF) < v.halfL + 0.5 && Math.abs(LS) < v.halfW + 0.5 && P.pos.y < 1.6) {
-        if (a > 5 && G.time > v.hitT) { v.hitT = G.time + 0.8; P.vel.x += v.vx * 0.7; P.vel.z += v.vz * 0.7; G.hurtPlayer?.(a * 2, v.kind === 'mod' ? 'Moderated by a bumper' : 'Hit by traffic. Packet lost.'); }
+        if (v.kind === 'mod') { // a push, not a death sentence, and only one police car at a time
+          if (a > 5 && G.time > bumpT) { bumpT = G.time + 3; P.vel.x += v.vx * 0.4; P.vel.z += v.vz * 0.4; G.hurtPlayer?.(Math.min(6, a * 0.3), 'Moderated by a bumper'); }
+        } else if (a > 5 && G.time > v.hitT) { v.hitT = G.time + 0.8; P.vel.x += v.vx * 0.7; P.vel.z += v.vz * 0.7; G.hurtPlayer?.(a * 2, 'Hit by traffic. Packet lost.'); }
         local(v, P.pos.x, P.pos.z); shove(v, P.pos, 0.5);
       }
     }
@@ -623,10 +634,11 @@ export function createVehicles(G) {
       if (!r?.pos) continue;
       const q = r.inCar ? 1.5 : 0.5; local(v, r.pos.x, r.pos.z);
       if (Math.abs(LF) > v.halfL + q || Math.abs(LS) > v.halfW + q) continue;
-      if (a > 4 && G.time > v.hitT) { v.hitT = G.time + 0.6; G.hitRemote?.(id, r.inCar ? a * 0.8 : a * 2.5); G.audio?.play?.('hit', 0.7); }
+      if (a > 4 && G.time > v.hitT) { v.hitT = G.time + 0.6; G.hitRemote?.(id, r.inCar ? a * 0.8 : a * 2.5, 'car'); G.audio?.play?.('hit', 0.7); }
       if (r.inCar) { const dx = v.pos.x - r.pos.x, dz = v.pos.z - r.pos.z, d = Math.hypot(dx, dz) || 1; v.pos.x += dx / d * 0.25; v.pos.z += dz / d * 0.25; v.vx = v.vx * 0.7 + dx / d * 2; v.vz = v.vz * 0.7 + dz / d * 2; }
     }
   }
+  let bumpT = 0;
   // push a point out of the car box by its shortest side (uses LF/LS from local())
   function shove(v, pos, r) {
     const f = Math.sin(v.h), c = Math.cos(v.h), of = v.halfL + r - Math.abs(LF), os = v.halfW + r - Math.abs(LS);
@@ -672,10 +684,18 @@ export function createVehicles(G) {
     return target;
   }
   function scan(v) { // free distance ahead
-    const reach = Math.abs(v.speed) * 1.1 + 7; v.gap = 99; v.ahead = null;
-    const test = (x, z, r) => { if (Math.abs(x - v.pos.x) > reach + 9 || Math.abs(z - v.pos.z) > reach + 9) return; local(v, x, z); const g = LF - v.halfL - r; if (LF > 0 && g < reach && Math.abs(LS) < v.halfW + r + 0.35 && g < v.gap) v.gap = g; };
+    const reach = Math.abs(v.speed) * 1.7 + 8; v.gap = 99; v.ahead = null;
+    const test = (x, z, r) => { if (Math.abs(x - v.pos.x) > reach + 12 || Math.abs(z - v.pos.z) > reach + 12) return; local(v, x, z); const g = LF - v.halfL - r; if (LF > 0 && g < reach && Math.abs(LS) < v.halfW + r + 0.35 && g < v.gap) v.gap = g; };
     if (!G.player.car) test(G.player.pos.x, G.player.pos.z, 0.5);
-    if (v.ignore <= 0) for (const o of list) if (o !== v && (Math.cos(o.h - v.h) > -0.4 || Math.abs(o.speed) < 1)) { const g = v.gap; test(o.pos.x, o.pos.z, Math.abs(Math.cos(o.h - v.h)) > 0.7 ? o.halfL * 0.85 : o.halfW); if (v.gap < g) v.ahead = o; }
+    if (v.ignore <= 0) for (const o of list) if (o !== v) {
+      const g = v.gap, along = Math.abs(Math.cos(o.h - v.h)) > 0.7;
+      if (along) { test(o.pos.x, o.pos.z, o.halfL * 0.9); }
+      else { // crossing or oncoming: the whole flank of it is in the way
+        const hx = Math.sin(o.h) * o.halfL * 0.8, hz = Math.cos(o.h) * o.halfL * 0.8;
+        test(o.pos.x - hx, o.pos.z - hz, o.halfW + 0.25); test(o.pos.x + hx, o.pos.z + hz, o.halfW + 0.25); test(o.pos.x, o.pos.z, o.halfW + 0.3);
+      }
+      if (v.gap < g) v.ahead = o;
+    }
     const ppl = G.people?.list; if (ppl) for (let i = 0; i < ppl.length; i++) if (!ppl[i].dead) test(ppl[i].pos.x, ppl[i].pos.z, 0.45);
     if (G.remotes) for (const r of G.remotes.values()) if (r?.pos) test(r.pos.x, r.pos.z, r.inCar ? 1.5 : 0.5);
   }
@@ -696,9 +716,9 @@ export function createVehicles(G) {
     if (held && v.panic <= 0) {
       v.wait += dt;
       if (v.wait > 1.8 && hornT <= 0 && near(v) < 35) { hornT = 4 + Math.random() * 5; G.audio?.play?.('horn', 0.25); }
-      const o = v.ahead, queued = o && o.driver === 'ai' && o.wait > 0.3 && Math.cos(o.h - v.h) > 0.7;
-      if (!queued && v.wait > 1.2 + v.cruise * 0.2) { v.wait = 0; v.back = 0.7; v.dodge = 4.5; v.ignore = 1.2; } // blocked: back up, then drive around it
-      else if (v.wait > 9) { v.wait = 0; v.ignore = 2; }
+      const o = v.ahead, wreck = o && (o.dead || !o.driver || o.burn);
+      if (wreck && v.wait > 1.2 + v.cruise * 0.2) { v.wait = 0; v.back = 0.7; v.dodge = 4.5; v.ignore = 1.2; } // a wreck: back up, then drive around it
+      else if (v.wait > 16) { v.wait = 0; v.ignore = 1; } // behind people and other drivers they simply wait
     } else v.wait = 0;
     if (unstick(v, dt, (!held && !v.yielding) || v.panic > 0) && ++v.tries % 2 === 0) calm(v); // second try: take another road
   }
@@ -732,6 +752,7 @@ export function createVehicles(G) {
         if (d < 15 && Math.abs(v.speed) < 3 && !v.deployed) { v.deployed = true; G.people?.spawn?.(v.pos.x + Math.cos(v.h) * (v.halfW + 1), v.pos.z - Math.sin(v.h) * (v.halfW + 1), 'mod'); G.audio?.play?.('door', 0.4); }
       } else if (P.car && role && d < 45) target = boxIn(v, P.car, role, d);
       else if (P.car) target = Math.min(target, Math.max(9, Math.abs(P.car.speed) + 5 + d * 0.5));
+      else target = Math.min(target, 8 + d * 0.5); // someone on foot: they brake
     } else if (field && N[v.to]) {
       const n = N[v.to], nd = Math.hypot(n.x - v.pos.x, n.z - v.pos.z);
       if ((nd < 9 || d < 25) && field[v.to] === 0) steerTo(v, P.pos.x, P.pos.z); else steerTo(v, n.x, n.z);
@@ -770,7 +791,7 @@ export function createVehicles(G) {
       if (v) { v.driver = 'ai'; v.vx = Math.sin(v.h) * 8; v.vz = Math.cos(v.h) * 8; ai++; }
     }
     first = false;
-    const law3 = heat >= 2 && !G.player.dead ? Math.min(3, Math.floor(heat) - 1) : 0;
+    const law3 = heat >= 3 && !G.player.dead ? Math.min(2, Math.floor(heat) - 2) : 0; // one car from BAN LEVEL 3, two from 4
     if (mods < law3 && modT <= 0) { const v = roadSpot('mod', 50, 130, true); if (v) { v.driver = 'mod'; modT = 2.2; } }
   }
 
@@ -824,6 +845,7 @@ export function createVehicles(G) {
   function drawCars() {
     const P = G.player, heat = P.heat || 0, q = clamp(G.quality ?? 1, 0, 2), flash = (G.time * 6 | 0) & 1, full = DETAIL[q], cam = G.camera.position;
     if (q !== lastQ) { lastQ = q; mat.clearcoat = q ? 1 : 0; }
+    beams.material.opacity = 1 - 0.85 * (G.dayK || 0); // headlights hardly show on a road in daylight
     let b = 0, n = 0, k = 0, sh = 0, dn = 0, models = 0;
     for (let i = 0; i < list.length; i++) {
       const v = list[i], s = v.spec, f = Math.sin(v.h), c = Math.cos(v.h), cd = Math.hypot(v.pos.x - cam.x, v.pos.z - cam.z);
@@ -887,6 +909,16 @@ export function createVehicles(G) {
         else if (v.driver === 'mod' && heat >= 2 && !P.dead) { law(v, dt); siren = Math.min(siren, near(v)); }
         else { if (v.chasing) calm(v); civ(v, dt); }
       }
+      if (v.driver === 'player') { // nitro: 2.5 s from a full bottle, 9 s to fill it again; an empty bottle needs a fifth first
+        v.nosOff = v.nos <= 0 || (v.nosOff && v.nos < 0.2);
+        v.nosOn = !!I.nitro && !v.nosOff && !v.dead && !P.dead;
+        v.nos = clamp(v.nos + (v.nosOn ? -dt / 2.5 : dt / 9), 0, 1);
+        if (v.nosOn) {
+          thr = 1; G.audio?.play?.('flame', 0.9); G.shake = Math.max(G.shake || 0, 0.12);
+          const e = -v.halfL * 1.03, w = (Math.random() < 0.5 ? -0.5 : 0.5) * v.halfW, f = Math.sin(v.h), c = Math.cos(v.h);
+          puff(v.pos.x + f * e + c * w, 0.35, v.pos.z + c * e - f * w, 0.4, 0.22, 0.5, Math.random() < 0.5 ? 0x4aa0ff : 0xff7a1a);
+        }
+      } else v.nosOn = false;
       drive(v, thr, st, hand, dt); walls(v); if (near(v) < 90) bodies(v);
       // spray behind the wheels: one puff per few metres, the other cars only near the player and above the lowest quality
       const a = Math.abs(v.speed);
