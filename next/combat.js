@@ -129,7 +129,7 @@ function createAudio(G) {
     const now = ctx.currentTime;
     mood += ((G.running ? G.player.heat || 0 : 0) - mood) * 0.05;
     music.frequency.setTargetAtTime(520 + mood * 300, now, 0.6);
-    musicBus.gain.setTargetAtTime(0.15 + mood * 0.025, now, 0.6);
+    musicBus.gain.setTargetAtTime((0.15 + mood * 0.025) * (G.radioOn ? 0.1 : 1), now, 0.6);
     if (nextT < now) nextT = now + 0.05;
     while (nextT < now + 0.6) { playStep(nextT - now); nextT += beat; }
     if (Math.random() < 0.1) { // gusts
@@ -209,6 +209,7 @@ function createAudio(G) {
       if (ctx && ctx.state !== 'running') quiet(() => ctx.resume());
     },
     play,
+    get ctx() { return ctx; }, get out() { return master || null; }, // for the car radio
     // Announcer: one recorded file per title, say_<title>.mp3. A new line cuts off the old one.
     say(title) {
       if (!ctx || ctx.state !== 'running') return;
@@ -326,12 +327,17 @@ export function createCombat(G) {
   const far = (x, z) => Math.hypot(x - G.player.pos.x, z - G.player.pos.z);
 
   const weapons = [
-    { name: 'BAN HAMMER', icon: '🔨', ammo: Infinity, max: Infinity },
-    { name: 'PACKET PISTOL', icon: '🔫', ammo: Infinity, max: Infinity },
-    { name: 'SPAM CANNON', icon: '📨', ammo: 600, max: 600 },
-    { name: 'FORK BOMB', icon: '💣', ammo: 20, max: 20 },
-    { name: 'FIREWALL', icon: '🔥', ammo: 400, max: 400 },
-    { name: 'GALAXY BRICK 7', icon: '📱', ammo: 7, max: 7 },
+    { name: 'BAN HAMMER', icon: '🔨', ammo: Infinity, max: Infinity, desc: 'Melee swing. 4 m reach.' },
+    { name: 'PACKET PISTOL', icon: '🔫', ammo: Infinity, max: Infinity, desc: 'Single shots, fast and accurate.' },
+    { name: 'SPAM CANNON', icon: '📨', ammo: 600, max: 600, desc: 'Automatic. 600 packets, gone in seconds.' },
+    { name: 'FORK BOMB', icon: '💣', ammo: 20, max: 20, desc: 'Lobbed, explodes on landing.' },
+    { name: 'FIREWALL', icon: '🔥', ammo: 400, max: 400, desc: 'Short range flames. Not in a car.' },
+    { name: 'GALAXY BRICK 7', icon: '📱', ammo: 7, max: 7, desc: 'Thrown phone. Charges, then blows.' },
+    { name: 'COAL MORTAR', icon: '🧨', ammo: 12, max: 12, desc: 'Lobbed coal. Larger blast, slower reload.' },
+    { name: 'CANDY CANE RIFLE', icon: '🦯', ammo: 24, max: 24, desc: 'Slow, heavy round. Hits hard.' },
+    { name: 'SEGFAULT SHOTGUN', icon: '💥', ammo: 40, max: 40, desc: '6 pellets, best up close.' },
+    { name: 'LATENCY RIFLE', icon: '🎯', ammo: 20, max: 20, desc: 'Damage 90, zooms in. Slow reload.' },
+    { name: 'FORCE PUSH LAUNCHER', icon: '🚀', ammo: 8, max: 8, desc: 'Flies straight, big explosion.' },
   ];
 
   /* --- light: one lamp for every flash, the strongest wins. It is never removed, a new light count would recompile all shaders --- */
@@ -665,6 +671,13 @@ export function createCombat(G) {
   let depth = 0, bX = 0, bZ = 0, bR = 0, bDmg = 0;
   const fall = (x, z, extra) => { const d = Math.hypot(x - bX, z - bZ) - extra; return d > bR ? 0 : 1 - 0.65 * Math.max(0, d) / bR; };
   const blastRemote = (r, id) => { if (r?.pos && !(r.hp <= 0)) { const k = fall(r.pos.x, r.pos.z, 0.5); if (k) G.hitRemote?.(id, bDmg * k * 0.5); } };
+  // One hole in the nearest wall. Only the phone of the thrower decides, the others get it through sendDamage.
+  function breach(x, z, r) {
+    G.blasting = true;
+    try {
+      for (let s = 0; s <= r * 0.6; s++) for (const [nx, nz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) if (G.world?.damage?.(x - nx * s, z - nz * s, nx, nz, r * 4)) return;
+    } finally { G.blasting = false; }
+  }
   function blast(x, y, z, r, dmg, byPlayer) {
     if (depth > 3) return; // stops endless car chain reactions in one frame
     depth++;
@@ -678,15 +691,16 @@ export function createCombat(G) {
     if (ps) for (let i = ps.length - 1; i >= 0; i--) { const q = ps[i]; if (!q || q.dead) continue; use(); const k = fall(q.pos.x, q.pos.z, 0.45); if (k) G.people.hit(q, dmg * k, byPlayer); }
     if (vs) for (let i = vs.length - 1; i >= 0; i--) { const v = vs[i]; if (!v || v.dead) continue; use(); const k = fall(v.pos.x, v.pos.z, (v.radius || 2) * 0.7); if (k) G.vehicles.hit(v, dmg * k, byPlayer); }
     use();
-    if (byPlayer) G.remotes?.forEach(blastRemote);
+    if (byPlayer) { G.remotes?.forEach(blastRemote); if (y < 4) breach(x, z, r); }
     if (!pl.dead && !pl.car) { const k = fall(pl.pos.x, pl.pos.z, 0.5); if (k) G.hurtPlayer?.(dmg * k * (byPlayer ? 0.35 : 0.7), 'exit code 137: exploded'); }
     depth--;
   }
 
   function throwBomb(x, y, z, vx, vy, vz, gen) {
     const b = bombs.next();
-    b.x = x; b.y = y; b.z = z; b.vx = vx; b.vy = vy; b.vz = vz; b.gen = gen; b.life = 5; b.t = 0;
+    b.x = x; b.y = y; b.z = z; b.vx = vx; b.vy = vy; b.vz = vz; b.gen = gen; b.life = gen === 3 ? 2 : 5; b.t = 0;
     col.set(gen === 2 ? 0x1c2a4a : gen ? 0x3a3d42 : 0x5b211a); b.r = col.r; b.g = col.g; b.b = col.b;
+    return b;
   }
   const GRAV = 18;
   function updateBombs(dt) {
@@ -694,8 +708,8 @@ export function createCombat(G) {
     let n = 0;
     for (const b of bombs.items) {
       if (b.life <= 0) continue;
-      b.life -= dt; b.vy -= GRAV * dt;
-      const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt, wall = G.world?.blocked(nx, nz, 0.2);
+      b.life -= dt; if (b.gen !== 3) b.vy -= GRAV * dt; // a rocket (3) flies straight
+      const nx = b.x + b.vx * dt, nz = b.z + b.vz * dt, wall = G.world?.blocked(nx, nz, 0.2) || (b.gen === 3 && G.world?.lineBlocked(b.x, b.z, nx, nz)); // a rocket moves further in one frame than a wall is thick
       b.y += b.vy * dt;
       if (!wall) { b.x = nx; b.z = nz; }
       if (b.gen === 2 && b.life > 0) { // the phone lies where it lands, charges and smokes, then its battery goes
@@ -710,7 +724,7 @@ export function createCombat(G) {
         b.life = 0;
         const { x, z, gen } = b, y = Math.max(0.2, b.y);
         if (gen === 0) for (let j = 0, a = Math.random() * 6.28; j < 3; j++, a += 2.094) throwBomb(x, y + 0.3, z, Math.sin(a) * 5, 7.5, Math.cos(a) * 5, 1);
-        if (gen === 2) blast(x, y, z, 8.5, 130, true); else blast(x, y, z, gen ? 5 : 5.5, gen ? 55 : 65, true);
+        if (gen === 2) blast(x, y, z, 8.5, 130, true); else if (gen === 3) blast(x, y, z, 6.5, 110, true); else if (gen === 1) blast(x, y, z, 6.5, 85, true); else blast(x, y, z, 5.5, 65, true);
         continue;
       }
       if ((b.t -= dt) <= 0) { b.t = 0.035; spr(SMOKE, b.x, b.y, b.z, 0, 0.2, 0, 0.07, 0.32, 0.6, 0.22, 0.12, 0.12, 0.125, 1); }
@@ -796,22 +810,42 @@ export function createCombat(G) {
       p.h = yaw;
       audio.play('swing');
       if (cone(yaw, 1, 2.6, 45, true)) { audio.play('splat', 1); kick(-0.014, 0.01, 0.25); }
-    } else if (p.weapon === 1) {
-      cool = 0.27;
-      audio.play('shot'); shoot(55, 24, 0.015, 1); gunNoise(24);
-      kick(0.017, 0.006, 0.1);
+    } else if (p.weapon === 1 || p.weapon === 7) {
+      const rifle = p.weapon === 7;
+      cool = rifle ? 0.62 : 0.27;
+      audio.play('shot'); shoot(rifle ? 70 : 55, rifle ? 40 : 24, rifle ? 0.028 : 0.015, rifle ? 1.2 : 1); gunNoise(rifle ? 30 : 24);
+      kick(rifle ? 0.032 : 0.017, rifle ? 0.012 : 0.006, rifle ? 0.2 : 0.1);
     } else if (p.weapon === 2) {
       cool = 0.075;
       audio.play('spam'); shoot(45, 9, 0.05, 0.85); gunNoise(28);
       kick(0.0065, 0.0065, 0.045);
-    } else if (p.weapon === 3 || p.weapon === 5) {
-      cool = p.weapon === 5 ? 1.3 : 0.85;
+    } else if (p.weapon === 3 || p.weapon === 5 || p.weapon === 6) {
+      cool = p.weapon === 5 ? 1.3 : p.weapon === 6 ? 1.05 : 0.85;
       const has = findTarget(38), yaw = has ? Math.atan2(tgt.x - p.pos.x, tgt.z - p.pos.z) : G.aim.yaw;
       const d = has ? tgt.d : 18, T = 0.5 + d / 42;
       if (!p.car) p.h = yaw;
       const y0 = p.pos.y + 1.5;
-      throwBomb(p.pos.x, y0, p.pos.z, Math.sin(yaw) * d / T, (0.3 - y0) / T + 0.5 * GRAV * T, Math.cos(yaw) * d / T, p.weapon === 5 ? 2 : 0);
+      throwBomb(p.pos.x, y0, p.pos.z, Math.sin(yaw) * d / T, (0.3 - y0) / T + 0.5 * GRAV * T, Math.cos(yaw) * d / T, p.weapon === 5 ? 2 : p.weapon === 6 ? 1 : 0);
       audio.play('throw'); gunNoise(15);
+    } else if (p.weapon === 8) {
+      cool = 0.85;
+      audio.play('shot'); audio.play('eshot', 0.8);
+      for (let i = 0; i < 6; i++) shoot(20, 12, 0.085, 1);
+      gunNoise(30); kick(0.04, 0.012, 0.3);
+    } else if (p.weapon === 9) {
+      cool = 1.3;
+      audio.play('shot'); audio.play('boom', 0.25);
+      shoot(90, 90, 0.002, 1.3); gunNoise(40); kick(0.05, 0.008, 0.25);
+    } else if (p.weapon === 10) {
+      cool = 1.4;
+      const has = findTarget(60), yaw = has ? Math.atan2(tgt.x - p.pos.x, tgt.z - p.pos.z) : G.aim.yaw, y0 = p.pos.y + 1.45, V = 42;
+      let o = p.car ? 2.8 : 0.9;
+      if (G.world?.lineBlocked(p.pos.x, p.pos.z, p.pos.x + Math.sin(yaw) * o, p.pos.z + Math.cos(yaw) * o)) o = 0; // not through the wall in front of the nose
+      if (!p.car) p.h = yaw;
+      const x = p.pos.x + Math.sin(yaw) * o, z = p.pos.z + Math.cos(yaw) * o, d = has ? Math.max(1, Math.hypot(tgt.x - x, tgt.z - z)) : 0;
+      const b = throwBomb(x, y0, z, Math.sin(yaw) * V, has ? (tgt.y - y0) * V / d : Math.tan(G.aim.pitch) * V, Math.cos(yaw) * V, 3);
+      if (has) b.life = d / V; // goes off at the target, not behind it
+      audio.play('throw'); audio.play('flame'); gunNoise(30); kick(0.03, 0.01, 0.3);
     } else {
       cool = 0.07;
       const yaw = findTarget(9, 0.5) ? Math.atan2(tgt.x - p.pos.x, tgt.z - p.pos.z) : G.aim.yaw;
@@ -906,6 +940,9 @@ export function createCombat(G) {
       weapons[3].ammo = Math.min(weapons[3].max, weapons[3].ammo + 10);
       weapons[4].ammo = Math.min(weapons[4].max, weapons[4].ammo + 200);
       weapons[5].ammo = Math.min(weapons[5].max, weapons[5].ammo + 3);
+      weapons[6].ammo = Math.min(weapons[6].max, weapons[6].ammo + 4);
+      weapons[7].ammo = Math.min(weapons[7].max, weapons[7].ammo + 8);
+      for (const i of [8, 9, 10]) weapons[i].ammo = Math.min(weapons[i].max, weapons[i].ammo + weapons[i].max / 2);
       G.toast?.('Ammo installed. 0 vulnerabilities found');
     }
     audio.play('pickup');
