@@ -280,15 +280,16 @@ function onMessage(ws, m) {
     if (ws.player) return
     if (players.size >= MAX_PLAYERS) return ws.close(1013, 'city is full')
     clearTimeout(ws.joinTimer)
-    // A page reload or a lost signal leaves the old socket open for a while: same address and name means the same person.
-    for (const q of players.values()) if (q.ws.ip === ws.ip && nameKey(q.name) === nameKey(cleanName(m.name))) {
+    // A page reload or a lost signal leaves the old socket open for a while: the same tab key means the same person (without a key: same address and name).
+    const key = typeof m.key === 'string' ? m.key.slice(0, 20) : ''
+    for (const q of players.values()) if (key ? q.key === key : q.ws.ip === ws.ip && nameKey(q.name) === nameKey(cleanName(m.name))) {
       q.ws.player = null
       players.delete(q.id)
       broadcast({ t: 'left', id: q.id })
       q.ws.terminate()
     }
     const p = ws.player = {
-      ws, id: nextId++, name: uniqueName(m.name), state: null,
+      ws, key, id: nextId++, name: uniqueName(m.name), state: null,
       skin: Number.isInteger(m.skin) && m.skin >= 0 && m.skin <= 10 ? m.skin : 0,
       hitWindow: 0, hits: 0, hitBy: null, hitAt: 0, diedAt: 0,
       kills: 0, npc: null, streak: 0, safeUntil: now + SPAWN_SAFE,
@@ -319,7 +320,7 @@ function onMessage(ws, m) {
       h: r2(m.h % (Math.PI * 2)),
       hp: Math.round(clamp(m.hp, 0, 100)),
       c: cleanCar(m.car),
-      w: Number.isInteger(m.w) && m.w >= 0 && m.w <= 5 ? m.w : 0,
+      w: Number.isInteger(m.w) && m.w >= 0 && m.w <= 10 ? m.w : 0,
       kl: p.kills * PLAYER_KILL + npc, // points
       sf: now < p.safeUntil ? 1 : 0,
       cash: finite(m.cash) ? Math.floor(clamp(m.cash, 0, 1e9)) : 0,
@@ -336,9 +337,10 @@ function onMessage(ws, m) {
     if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 90) return
     target.hitBy = p.id
     target.hitAt = now
-    sendRaw(target.ws, JSON.stringify({ t: 'hit', from: p.id, d: Math.min(40, m.d) }))
+    target.hitW = ['car', 'dogs', 'strike'].includes(m.w) || (Number.isInteger(m.w) && m.w >= 0 && m.w <= 10) ? m.w : 0
+    sendRaw(target.ws, JSON.stringify({ t: 'hit', from: p.id, d: Math.min(90, m.d) }))
   } else if (m.t === 'dmg') { // a player drove into a wall: everybody sees the hole
-    if (now - (p.dmgAt || 0) < 200 || ![m.x, m.z, m.nx, m.nz, m.f].every(Number.isFinite)) return
+    if (now - (p.dmgAt || 0) < 80 || ![m.x, m.z, m.nx, m.nz, m.f].every(Number.isFinite)) return
     p.dmgAt = now
     broadcast({ t: 'dmg', x: clamp(m.x, -300, 300), z: clamp(m.z, -300, 300), nx: Math.sign(m.nx), nz: Math.sign(m.nz), f: clamp(m.f, 0, 40) })
   } else if (m.t === 'fx') { // streak rewards: the others see the bombs and the dogs, damage still goes through 'hit'
@@ -350,16 +352,22 @@ function onMessage(ws, m) {
     if (now - p.diedAt < 2000) return
     p.diedAt = now
     p.safeUntil = now + RESPAWN + SPAWN_SAFE
+    const ended = p.streak
     p.streak = 0
     p.kills = 0 // the score is per life, the all-time board keeps its points
     if (p.state) p.state.hp = 0
     // Credit the kill only when that player really hit this one a moment ago.
     const killer = m.by === p.hitBy && now - p.hitAt < 10000 ? players.get(m.by) : null
     p.hitBy = null
-    feed(killer ? pick(KILLS)(killer.name, p.name) : pick(DEATHS)(p.name))
-    if (killer) {
+    if (!killer) feed(pick(DEATHS)(p.name))
+    else {
       killer.kills++
       killer.streak++
+      const a = killer.state, b = p.state, revenge = killer.lostTo === p.id
+      p.lostTo = killer.id
+      if (revenge) killer.lostTo = null
+      broadcast({ t: 'feed', m: pick(KILLS)(killer.name, p.name), k: killer.name, v: p.name, w: p.hitW, s: killer.streak, e: ended, r: revenge,
+        d: a && b ? Math.round(Math.hypot(a.x - b.x, a.z - b.z)) : 0, hp: a ? Math.max(0, Math.round(a.hp)) : 0 })
       addKill(killer.name, killer.streak, PLAYER_KILL)
       const loot = 100 + Math.min(500, Math.floor((p.state?.cash || 0) * 0.1))
       sendRaw(killer.ws, JSON.stringify({ t: 'kill', n: p.name, cash: loot, streak: killer.streak }))
