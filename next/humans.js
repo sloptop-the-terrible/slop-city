@@ -70,7 +70,7 @@ function texel(k, u, v, o) {
   else if (k === KNIT) { h = knit(u, v, 14, 18); l = 0.5 + h * 0.4 + n2 * 0.1; }
   else if (k === SKIN) { h = vn(u * 120, v * 120, 120, 120); l = 0.84 + h * 0.07 + n1 * 0.08; o[0] = l; o[1] = l * (0.97 + n1 * 0.03); o[2] = l * 0.97; o[3] = h; return; }
   else if (k === HAIR) { h = vn(u * 128 + sin(v * 2 * PI) * 2, v * 3, 128, 3) * 0.6 + vn(u * 40 + sin(v * 2 * PI), v * 2, 40, 2) * 0.4; l = 0.35 + h * 0.65; }
-  else if (k === LEATHER) { const a = 1 - abs(vn(u * 34, v * 34, 34, 34) * 2 - 1), b = 1 - abs(vn(u * 11 + 3, v * 11, 11, 11) * 2 - 1); h = 1 - max(a ** 5, b ** 8); l = 0.62 + h * 0.24 + n1 * 0.14; }
+  else if (k === LEATHER) { const a = 1 - abs(vn(u * 34, v * 34, 34, 34) * 2 - 1), b = 1 - abs(vn(u * 11 + 3, v * 11, 11, 11) * 2 - 1); h = 0.62 + 0.3 * vn(u * 100, v * 100, 100, 100) - 0.1 * a ** 6 - 0.2 * b ** 12; l = 0.7 + h * 0.14 + n1 * 0.14; }
   else if (k === NYLON) { const g = max(gs((u * 26) % 1 - 0.5, 0.06), gs((v * 26) % 1 - 0.5, 0.06)); h = 0.3 * g + 0.7 * vn(u * 7, v * 12, 7, 12); l = 0.82 + n2 * 0.05 + g * 0.05 + h * 0.06; }
   else if (k === PLAIN) { h = n2; l = 0.82 + n1 * 0.12 + n2 * 0.06; }
   else { // rainbow wool
@@ -115,6 +115,44 @@ function makeMaterial(S) {
 }`);
   };
   mat.customProgramCacheKey = () => 'slop-human-1';
+  return mat;
+}
+
+// The same people for the crowd: many bodies in one draw call. The vertex shader bends shoulders, elbows, hips and knees,
+// aLegs = hip and knee left, hip and knee right, aArms = shoulder and elbow left, shoulder and elbow right (radians, forward is plus).
+function makeCrowdMaterial(base) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  mat.onBeforeCompile = sh => {
+    base.onBeforeCompile(sh);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>
+attribute vec4 skinIndex, skinWeight, aLegs, aArms;
+vec3 rotX(vec3 v, float a) { float s = sin(a), c = cos(a); return vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c); }
+vec3 joint(float id, vec3 v, float w) { // w = 1 for a point, 0 for a direction
+  float right = step(12.5, id), j = id - 8. * right, m = 1. - 2. * right;
+  if (j < 5.5) return v;
+  if (j < 8.5) {
+    vec2 a = right > .5 ? aArms.zw : aArms.xy; vec3 s = vec3(.185 * m, 1.445, -.015) * w, e = vec3(.225 * m, 1.165, -.02) * w;
+    if (j > 6.5) v = rotX(v - e, -a.y) + e;
+    v -= s; v.xy = vec2(v.x - v.y * .1 * m, v.y + v.x * .1 * m);
+    return rotX(v, -a.x) + s;
+  }
+  vec2 a = right > .5 ? aLegs.zw : aLegs.xy; vec3 h = vec3(.095 * m, .93, 0.) * w, k = vec3(.1 * m, .5, .005) * w, f = vec3(.1 * m, .085, -.02) * w;
+  if (j > 10.5) v = rotX(v - f, (a.x - a.y) * .8) + f;
+  if (j > 9.5) v = rotX(v - k, a.y) + k;
+  return rotX(v - h, -a.x) + h;
+}
+vec3 posed(vec3 v, float w) {
+  vec3 o = joint(skinIndex.x, v, w) * skinWeight.x;
+  if (skinWeight.y > .01) o += joint(skinIndex.y, v, w) * skinWeight.y;
+  if (skinWeight.z > .01) o += joint(skinIndex.z, v, w) * skinWeight.z;
+  if (skinWeight.w > .01) o += joint(skinIndex.w, v, w) * skinWeight.w;
+  return o;
+}`)
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nobjectNormal = posed(objectNormal, 0.);')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed = posed(transformed, 1.);');
+  };
+  mat.customProgramCacheKey = () => 'slop-crowd-1';
   return mat;
 }
 
@@ -286,9 +324,10 @@ function buildPerson(o, lod) {
   // head, neck, eyes, ears
   const face = surface(HEADK, { shape: faceShape(r, f) }), skull = surface(HEADK), skinO = { layer: o.stubble ? STUBBLE : FACE, color: skin, rough: 0.56, keys: HEADK };
   B.loft(face, [...B.rows(1.787, 1.715, 9), ...B.rows(1.71, 1.548, 40), ...B.rows(1.54, 1.44, 6)], { ...skinO, n: 46, front: 1.35, w: wHead, faceUV: true, shade: (a, y) => 1 - 0.45 * ss(1.56, 1.535, y) * ss(-0.4, 0.4, -cos(a)) });
-  if (lod) for (const mirror of [false, true]) {
+  for (const mirror of [false, true]) {
     const ek = scaled(ORB, 0.0119), er = [1, 0.985, 0.93, 0.9, 0.86, 0.6, 0.2, -0.4].map(v => v * 0.0119);
-    B.loft(surface(ek), er, { keys: ek, n: 16, w: wSkull, xf: [0.0318, 1.667, 0.0632], mirror, layer: PLAIN, bump: 0, rough: 0.09, color: 0xffffff, tint: i => i < 2 ? 0x050505 : i < 4 ? o.eyes : 0xb9b0a8, shade: a => 1 - 0.35 * ss(0.2, 1, cos(a)) });
+    B.loft(surface(ek), er, { keys: ek, n: lod ? 16 : 24, w: wSkull, xf: [0.0318, 1.667, 0.0632], mirror, layer: PLAIN, bump: 0, rough: 0.09, color: 0xffffff, tint: i => i < 2 ? 0x050505 : i < 4 ? o.eyes : 0xb9b0a8, shade: a => 1 - 0.35 * ss(0.2, 1, cos(a)) });
+    if (!lod) continue; // no ears in the crowd
     const hk = [[1.683, 0.002, 0.004, 0.004, 0.077, -0.012], [1.678, 0.007, 0.012, 0.014, 0.078, -0.012], [1.662, 0.009, 0.014, 0.018, 0.079, -0.01], [1.645, 0.007, 0.01, 0.012, 0.076, -0.005], [1.632, 0.005, 0.006, 0.006, 0.073, -0.001], [1.627, 0.001, 0.002, 0.002, 0.072, 0]];
     B.loft(surface(hk), B.rows(1.683, 1.627, 9), { keys: hk, n: 12, w: wSkull, mirror, layer: SKIN, color: skin, rough: 0.55, shade: a => 0.95 - 0.35 * gs(a - 2.1, 0.5) });
   }
@@ -503,7 +542,7 @@ function makeHuman(opts = {}) {
   root.add(mesh);
 
   const back = r() < 0.5 ? -1 : 1, lazy = r() * 10, swagger = 0.85 + r() * 0.35, arms = look.top.quilt ? 0.17 : 0.09;
-  let ph = r() * 6.28, time = r() * 50, move = 0, run = 0, aim = 0, air = 0, fall = 0, land = 0, trip = 0, wasAir = false, swing = 0;
+  let ph = r() * 6.28, time = r() * 50, move = 0, run = 0, aim = 0, air = 0, fall = 0, land = 0, trip = 0, wasAir = false, swing = 0, accel = 0;
   const drops = [0, 0];
 
   function update(dt, s = {}) {
@@ -511,6 +550,7 @@ function makeHuman(opts = {}) {
     time += dt;
     move += ((dead ? 0 : min(1, speed / 1.1)) - move) * ez(9);
     run += (ss(2.3, 4.6, speed) - run) * ez(7);
+    accel += (clamp(s.accel || 0, -6, 6) - accel) * ez(7); // push-off lean when the legs speed up, brake lean when they stop
     aim += ((s.firing && !dead ? 1 : 0) - aim) * ez(s.firing ? 16 : 5);
     air += ((s.air && !dead ? 1 : 0) - air) * ez(11);
     if (wasAir && !s.air) land = 1;
@@ -525,7 +565,7 @@ function makeHuman(opts = {}) {
     const lurch = trip * sin(trip * 9);
 
     // pelvis and spine
-    const hr = b[HIPS].rotation, lean = (0.025 + 0.05 * move + 0.17 * run) * live + land * 0.2 + trip * 0.35;
+    const hr = b[HIPS].rotation, lean = (0.025 + 0.05 * move + 0.17 * run + 0.016 * accel) * live + land * 0.2 + trip * 0.35;
     hr.set(lean * 0.35 + lie * back * PI / 2, -0.09 * S * g * swagger - aim * 0.12, -0.05 * C * g + shift * 0.035 + lie * 0.12);
     b[SPINE].rotation.set(lean * 0.45 + buckle * 0.35 - aim * pitch * 0.15, 0.1 * S * g, 0.05 * C * g - shift * 0.045 + lurch * 0.15);
     b[CHEST].rotation.set(lean * 0.3 + breath * 0.012 - aim * pitch * 0.25 - 0.03, (0.13 + 0.08 * run) * S * g + aim * 0.12, 0.015 * C * g - shift * 0.02);
@@ -600,6 +640,6 @@ export async function loadHumans(G) {
     geometry(kind, i, 1); geometry(kind, i, 0);
     if (i % 4 === 3) await tick();
   }
-  G.humans = { make: makeHuman, CIVS: Array.from({ length: CIVS }, (_, i) => { const l = civLook(i); return { female: !!l.female, hair: l.hairColor }; }), OUTFITS: LOOKS.map(({ name, body }) => ({ name, body })) };
+  G.humans = { make: makeHuman, crowd: { material: makeCrowdMaterial(MAT), geometry: i => geometry('civ', i, 0) }, CIVS: Array.from({ length: CIVS }, (_, i) => { const l = civLook(i); return { female: !!l.female, hair: l.hairColor }; }), OUTFITS: LOOKS.map(({ name, body }) => ({ name, body })) };
   return G.humans;
 }
