@@ -2,13 +2,15 @@
 // The nearest people wear a pooled full body from humans.js, everybody else is a cheap instanced figure.
 import * as THREE from 'three';
 
-const TOTAL = [150, 270, 420];       // civilians by G.quality
+const TOTAL = [220, 400, 600];       // civilians by G.quality
 const FULL = [12, 24, 44];         // of these, how many get a full body
+const REAL = [30, 100, 300], REACH = [24, 42, 75]; // after the full bodies: people drawn with the real model in one batch per look, and how far
 const CROWD = [0.35, 1, 2, 4, 8, 8];  // multiplier by G.crowd: CALM, BUSY, INSANE, MELTDOWN, KERNEL PANIC, RUSH HOUR
 const MAX = 3500;                  // crowd instances (alive + lying in the snow)
 const LOOKS = 14;                  // civilian looks in humans.js (look = seed % 14)
 const COINS = 24;
-const LAW = [0, 1, 1, 2, 3, 4];    // moderators on foot per BAN LEVEL
+const STEPS = [20, 15, 10, 5, 3];   // run-over combo sizes that get a message
+const LAW = [0, 0, 1, 1, 2, 2];    // moderators on foot per BAN LEVEL
 const UMBRELLAS = [0x15171b, 0x1b2536, 0x3a1d20, 0x22302a, 0x4a4640];
 
 const WHO = ['Barista', 'Tired sysadmin', 'Man with 40 tabs', 'Night nurse', 'Tram driver', 'Kebab chef', 'Junior dev',
@@ -98,6 +100,13 @@ export function createPeople(G) {
     new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x24262b, roughness: 0.45, metalness: 0.7 }), gunM);
   const cash = part(merge([box(0.24, 0.05, 0.11, 0, 0, 0), 1], [box(0.05, 0.054, 0.114, 0, 0, 0), 2]), // a small bundle of notes
     new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x6f8f68, emissive: 0x24401f, roughness: 0.9 }), coinM);
+  const looks = !G.humans?.crowd ? [] : Array.from({ length: LOOKS }, (_, i) => { // the real models of the crowd, one batch per look
+    const src = G.humans.crowd.geometry(i), geo = new THREE.BufferGeometry(), m = attr(96, 16), legsA = attr(96, 4), armsA = attr(96, 4);
+    geo.setIndex(src.index);
+    for (const k in src.attributes) geo.setAttribute(k, src.attributes[k]);
+    geo.setAttribute('aLegs', legsA); geo.setAttribute('aArms', armsA);
+    return { mesh: part(geo, G.humans.crowd.material, m), m, legs: legsA, arms: armsA, n: 0 };
+  });
   let nCrowd = 0, nMane = 0, nShade = 0, nUmb = 0, nPhone = 0, nGun = 0;
   function upload(a, n) {
     a.clearUpdateRanges();
@@ -170,8 +179,16 @@ export function createPeople(G) {
   }
   function place(p) {
     const r = p.body.root;
+    if (p.tum) { tumble(p, mix(0.95, 0.14, p.fall), 0); r.position.copy(_p); r.quaternion.copy(_q); return; }
     r.position.set(p.pos.x, p.pos.y - p.sink, p.pos.z);
-    r.rotation.y = p.h;
+    r.rotation.set(0, p.h, 0);
+  }
+  // Somersault or cartwheel around the middle of the body, (0, y, z) in its own space: fills _p and _q.
+  function tumble(p, y, z) {
+    const s = Math.sin(p.h), c = Math.cos(p.h);
+    _q.setFromEuler(_e.set(p.cart ? 0 : p.tum, p.h, p.cart ? p.tum : 0));
+    _s.set(0, y, z).applyQuaternion(_q);
+    _p.set(p.pos.x + s * z - _s.x, p.pos.y + y - _s.y, p.pos.z + c * z - _s.z);
   }
   // Four times a second: who is close enough for a full body, and how detailed.
   function rankPeople() {
@@ -184,11 +201,12 @@ export function createPeople(G) {
       ranked.push(p);
     }
     ranked.sort(byRank);
-    let full = FULL[Q], fine = Q === 2 ? 5 : 0, upgraded = false;
+    let real = REAL[Q], full = FULL[Q], fine = Q === 2 ? 5 : 0, upgraded = false;
     for (let i = 0; i < ranked.length; i++) { // release first, so the bodies are free for the nearer ones
       const p = ranked[i];
       p.full = p.kind === 'mod' || (full > 0 && p.d < 70 && full-- > 0);
       if (!p.full) undress(p);
+      p.real = !p.full && p.kind !== 'mod' && p.d < REACH[Q] && real > 0 && inView(p.pos.x, p.pos.z) && real-- > 0;
     }
     if (!G.humans) return;
     const mid = Q === 2 ? 26 : Q === 1 ? 20 : 9;
@@ -208,7 +226,7 @@ export function createPeople(G) {
   }
 
   const _root = new THREE.Matrix4(), _m = new THREE.Matrix4(), _l = new THREE.Matrix4();
-  const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
+  const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _q = new THREE.Quaternion(), _ql = new THREE.Quaternion(), _e = new THREE.Euler(0, 0, 0, 'YXZ');
   const _view = new THREE.Vector3(), _hand = new THREE.Vector3(), _from = new THREE.Vector3(), _to = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 
   // ---------- helpers ----------
@@ -218,6 +236,12 @@ export function createPeople(G) {
     const len = Math.hypot(_view.x, _view.z) || 1;
     dirX = _view.x / len; dirZ = _view.z / len;
     camX = G.camera.position.x; camZ = G.camera.position.z;
+  }
+  // How far somebody stands from the line between camera and player: who blocks the picture is not drawn.
+  function cover(x, z) {
+    const dx = x - camX, dz = z - camZ, reach = Math.max(0, Math.hypot(G.player.pos.x - camX, G.player.pos.z - camZ) - 0.4);
+    const along = Math.min(reach, Math.max(0, dx * dirX + dz * dirZ));
+    return Math.hypot(dx - dirX * along, dz - dirZ * along);
   }
   function inView(x, z) { // generous flat cone, everything close counts as visible
     const dx = x - camX, dz = z - camZ, d = Math.hypot(dx, dz);
@@ -248,7 +272,7 @@ export function createPeople(G) {
   function carComing(p) {
     for (let i = 0; i < fast.length; i++) {
       const v = fast[i], dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z;
-      if (dx * dx + dz * dz < 484 && (dx * Math.sin(v.h) + dz * Math.cos(v.h)) * v.speed > -6) return true;
+      if (v.driver !== 'player' && dx * dx + dz * dz < 484 && (dx * Math.sin(v.h) + dz * Math.cos(v.h)) * v.speed > -6) return true;
     }
     return false;
   }
@@ -285,6 +309,7 @@ export function createPeople(G) {
       node: -1, prev: -1, keep: rnd(8, 14), los: false, aim: 0, delay: rnd(0, 0.45), cool: 0, leaving: false, leaveT: 0,
       seen: 0, called: false, shots: 0, cover: 0, back: 0, cx: 0, cz: 0, bx: 0, bz: 0,
       kx: 0, kz: 0, vy: 0, spin: 0, fall: 0, fallDir: 1, t: 0, carCd: 0,
+      fly: 0, turn: 0, tum: 0, cart: false, nerve: rnd(0.04, 0.34), jay: 0,
     };
     if (p.phone) p.pace *= 0.8;
     list.push(p);
@@ -304,11 +329,11 @@ export function createPeople(G) {
     coins.push({ x: x + rnd(-0.5, 0.5), z: z + rnd(-0.5, 0.5), y: 1, vy: 3, value, life: 30 });
   }
 
-  function hit(p, dmg, byPlayer) {
+  function hit(p, dmg, byPlayer, car) { // car: run over by the player
     if (!p || p.dead) return;
     const mod = p.kind === 'mod', dx = p.pos.x - G.player.pos.x, dz = p.pos.z - G.player.pos.z, d = Math.hypot(dx, dz) || 1;
     p.hp -= dmg;
-    G.combat?.sparks?.(new THREE.Vector3(p.pos.x, 1.2, p.pos.z), 0xe8f4ff, 5); // snow knocked off the coat
+    G.combat?.sparks?.(_from.set(p.pos.x, 1.2, p.pos.z), 0xe8f4ff, 5); // snow knocked off the coat
     if (p.hp > 0) {
       G.audio?.play?.('hit', 0.4);
       p.body?.human.stumble?.();
@@ -328,11 +353,72 @@ export function createPeople(G) {
     p.kx = dx / d * push + Math.sin(p.h) * p.v * 0.5;
     p.kz = dz / d * push + Math.cos(p.h) * p.v * 0.5;
     p.fallDir = p.kx * Math.sin(p.h) + p.kz * Math.cos(p.h) >= 0 ? 1 : -1;
-    G.audio?.play?.(mod ? 'hit' : 'splat', 0.5);
+    if (!car) G.audio?.play?.(mod ? 'hit' : 'splat', 0.5);
     dropCoin(p.pos.x, p.pos.z, Math.round(mod ? rnd(45, 90) : rnd(5, 40)));
-    if (byPlayer) G.addHeat?.(mod ? 0.6 : 0.35);
-    say(p, mod ? MODDOWN : DOWN, sayCd < 4);
-    scare(p.pos.x, p.pos.z, 17);
+    if (byPlayer) G.addHeat?.((mod ? 0.6 : 0.35) * (car ? 0.33 : 1));
+    say(p, mod ? MODDOWN : DOWN, sayCd < (car ? 2 : 4)); // one line for a whole row, the feed holds only three
+    scare(p.pos.x, p.pos.z, car ? 13 : 17);
+  }
+
+  // ---------- run over ----------
+  const GRAV = 12, things = Array.from({ length: 14 }, () => ({ life: 0, umb: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, a: 0, h: 0, col: 0 }));
+  let thingAt = 0, combo = 0, comboT = -9, smash = 0, smashV = 0, puffs = 0;
+  function puff(p, y) { if (puffs < 8) { puffs++; G.combat?.sparks?.(_from.set(p.pos.x + rnd(-0.4, 0.4), y, p.pos.z + rnd(-0.4, 0.4)), 0xe8f4ff, 5); } }
+  // The body leaves the car: (s, c) is the driving direction, side = metres from the middle of the car, -edge..edge.
+  function launch(p, s, c, v, side, edge) {
+    v = Math.min(v, 32);
+    const e = Math.max(-1, Math.min(1, side / edge)), a = Math.abs(e), out = e * a * v * 0.42 + rnd(-0.8, 0.8), on = v * rnd(0.6, 0.95);
+    p.kx = s * on + c * out; p.kz = c * on - s * out;
+    p.vy = Math.min(11, v < 4 ? 0.6 + v * 0.9 : 2.6 + v * 0.42) * (1 - a * 0.35) * rnd(0.88, 1.12); // the middle goes up over the bonnet, the edge is thrown aside
+    p.spin = (e >= 0 ? 1 : -1) * Math.min(9, v * 0.45) * a;
+    const fs = Math.sin(p.h), fc = Math.cos(p.h), ahead = p.kx * fs + p.kz * fc, wide = p.kx * fc - p.kz * fs;
+    p.fallDir = ahead >= 0 ? 1 : -1;
+    p.cart = Math.abs(wide) > Math.abs(ahead);
+    // whole turns in the time of the flight, so it always lands flat; the legs go first
+    p.turn = v < 7 ? 0 : (p.cart ? Math.sign(wide) : -p.fallDir) * Math.PI * 2 * (Math.random() < (v - 9) / 14 ? 2 : 1);
+    p.fly = 2 * p.vy / GRAV;
+  }
+  function dropThing(p, umb) {
+    const o = things[thingAt = (thingAt + 1) % things.length];
+    o.life = 14; o.umb = umb; o.col = p.umbCol; o.x = p.pos.x; o.y = 1.4; o.z = p.pos.z; o.a = o.h = rnd(0, 6);
+    o.vx = p.kx * 0.7 + rnd(-2, 2); o.vz = p.kz * 0.7 + rnd(-2, 2); o.vy = p.vy * 0.8 + rnd(1, 3);
+  }
+  function runOver(p, s, c, v, side, edge) {
+    hit(p, 999, true, true);
+    launch(p, s, c, v, side, edge);
+    if (p.umb || p.phone) dropThing(p, p.umb);
+    for (let n = v > 14 ? 3 : 2; n > 0; n--) puff(p, n * 0.5);
+    if (smash < 3) G.combat?.sparks?.(_from.set(p.pos.x - s * 0.4, 0.7, p.pos.z - c * 0.4), 0xffa850, Math.min(14, 3 + v * 0.4 | 0));
+    smash++; smashV = v;
+  }
+  function feedback() { // once per frame, however many people were hit
+    const was = G.time - comboT < 2.5 ? combo : 0, k = Math.min(1, smashV / 25);
+    combo = was + smash; comboT = G.time;
+    let extra = 0;
+    for (let n = Math.max(2, was + 1); n <= combo; n++) extra += Math.min(n, 20);
+    if (extra) G.addCash?.(extra);
+    for (const n of STEPS) if (was < n && combo >= n) { G.toast?.('ROADKILL x' + combo); break; }
+    G.shake = Math.min(1.1, (G.shake || 0) + 0.12 + k * 0.4 + Math.min(4, smash) * 0.05);
+    G.audio?.play?.('door', 0.7 + k * 0.8); // the heavy low thump
+    const car = G.player.car;
+    if (car) { car.sfV += 0.7 + k * 0.5; car.srV -= 0.3; car.rollV += rnd(-1.2, 1.2); } // the body rocks, the speed stays
+    G.audio?.play?.('splat', 0.6 + k * 0.7);
+    if (k > 0.5) G.audio?.play?.('metal', k * 0.5);
+    navigator.vibrate?.(20 + k * 50 | 0);
+    smash = 0;
+  }
+  function updateThings(dt) { // dropped umbrellas and phones
+    for (const o of things) {
+      if (o.life <= 0) continue;
+      o.life -= dt; o.vy -= GRAV * dt;
+      o.x += o.vx * dt; o.y += o.vy * dt; o.z += o.vz * dt;
+      const floor = o.umb ? 0.5 : 0.07;
+      if (o.y > floor) { o.a += dt * 9; o.h += dt * 3; }
+      else { o.y = floor; o.vy = o.vy < -2 ? -o.vy * 0.3 : 0; const k = Math.exp(-5 * dt); o.vx *= k; o.vz *= k; o.a = o.umb ? 1.9 : -Math.PI / 2; }
+      _m.compose(_p.set(o.x, o.y, o.z), _q.setFromEuler(_e.set(o.a, o.h, 0)), ONE);
+      if (o.umb) { if (nUmb < umbM.count) { _m.toArray(umbM.array, nUmb * 16); _c.setHex(o.col).toArray(umbC.array, nUmb++ * 3); } }
+      else if (nPhone < phoneM.count) _m.toArray(phoneM.array, nPhone++ * 16);
+    }
   }
 
   function alarm(p, x, z, time) {
@@ -386,14 +472,28 @@ export function createPeople(G) {
   function thinkCiv(p, near) {
     for (let i = 0; i < fast.length; i++) { // jump out of the way of fast cars
       const v = fast[i], dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z, s = Math.sin(v.h), c = Math.cos(v.h), dir = v.speed < 0 ? -1 : 1;
-      const f = (dx * s + dz * c) * dir, side = dx * c - dz * s;
-      if (f > -2 && f < 5 + Math.abs(v.speed) * 0.8 && Math.abs(side) < 3.4) {
+      const f = (dx * s + dz * c) * dir, side = dx * c - dz * s, mine = v.driver === 'player';
+      if (p.jay > 0 && !mine) continue; // looks at nothing but the other side
+      if (mine && p.panic <= 0 && p.jay <= 0 && !p.lead && jayT <= 0 && v.speed > 6 && f > v.speed * 1.5 && f < v.speed * 4.5 && Math.abs(side) > 3 && Math.abs(side) < 13) {
+        // jaywalker: over the road right here, in the middle when the car arrives
+        jayT = rnd(0.1, 0.35);
+        p.jay = 9;
+        p.idle = p.stuck = 0; p.crossing = true;
+        p.tx = p.pos.x - c * side * 2; p.tz = p.pos.z + s * side * 2;
+      }
+      // a car coming at you is seen a second out: nearly everybody bolts, a few freeze in the lights
+      if (mine && p.panic <= 0 && v.speed > 5 && f > 0 && f < v.speed && Math.abs(side) < 4) {
+        if (p.id % 10 < 2) { p.panic = Math.max(p.panic, 2.6); p.react = rnd(0.45, 1.1); p.fx = v.pos.x; p.fz = v.pos.z; p.speed = 0; return; }
+        alarm(p, v.pos.x, v.pos.z, rnd(2.8, 4.4));
+        return;
+      }
+      if (f > -2 && f < (mine ? 2 + Math.abs(v.speed) * p.nerve : 5 + Math.abs(v.speed) * 0.8) && Math.abs(side) < 3.4) { // too late to sprint clear: dive sideways
         const k = side >= 0 ? 1 : -1;
         p.move = Math.atan2(c * k, -s * k);
-        p.panic = Math.max(p.panic, 1.2);
+        p.panic = Math.max(p.panic, 1.6);
         p.react = 0;
         p.fx = v.pos.x; p.fz = v.pos.z;
-        p.speed = 5.4;
+        p.speed = mine ? 4.4 : 5.4;
         return;
       }
     }
@@ -401,9 +501,19 @@ export function createPeople(G) {
       p.lead = null;
       if (p.react > 0) { p.speed = 0; p.move = Math.atan2(p.fx - p.pos.x, p.fz - p.pos.z); return; } // stare at it
       p.move = steer(p, Math.atan2(p.pos.x - p.fx, p.pos.z - p.fz) + rnd(-0.35, 0.35));
-      p.speed = p.run * (p.panic < 1.5 ? 0.6 : 1); // out of breath at the end
+      p.speed = p.run * (p.panic < 1.5 ? 0.7 : 1.35); // a proper sprint, out of breath at the end
       if (p.panic < 0.3) newTarget(p, 8, 30);
       return;
+    }
+    if (p.jay > 0) {
+      const dx = p.tx - p.pos.x, dz = p.tz - p.pos.z;
+      if (dx * dx + dz * dz < 2.2 || p.stuck > 1) { p.jay = 0; newTarget(p, 8, 32); }
+      else {
+        p.move = steer(p, Math.atan2(dx, dz));
+        const v = G.player.car, ox = v ? p.pos.x - v.pos.x : 0, oz = v ? p.pos.z - v.pos.z : 0, f = v ? ox * Math.sin(v.h) + oz * Math.cos(v.h) : 0;
+        p.speed = f > 0 ? Math.max(0.6, Math.min(4, Math.abs(ox * Math.cos(v.h) - oz * Math.sin(v.h)) * v.speed / f)) : p.pace * 1.25; // meets the car in the middle
+        return;
+      }
     }
     if (near < 8 && Math.random() < 0.03) say(p, CALM);
     const L = p.lead;
@@ -541,12 +651,30 @@ export function createPeople(G) {
     }
     const s = Math.sin(p.h), c = Math.cos(p.h);
     _from.set(p.pos.x + s * 0.7, 1.42, p.pos.z + c * 0.7);
-    G.combat?.enemyShot?.(_from, _to, 4 + pl.heat * 0.6);
+    G.combat?.enemyShot?.(_from, _to, 2 + pl.heat * 0.3);
     if (lvl >= 2 && ++p.shots >= 2 + p.id % 3) { p.shots = 0; takeCover(p); }
   }
 
   // ---------- population ----------
-  let driving = false, popT = 0, lawT = 0, started = false, fireT = 0, rankT = 0, frame = 0;
+  let driving = false, popT = 0, lawT = 0, started = false, fireT = 0, rankT = 0, jayT = 0, roadT = 0, frame = 0;
+  // While the player drives, people from behind the car cross the road ahead of it.
+  function crossers(dt) {
+    const v = G.player.car;
+    if ((roadT -= dt) > 0 || !v || v.speed < 5) return;
+    roadT = 0.13;
+    const s = Math.sin(v.h), c = Math.cos(v.h), f = rnd(48, 62) + v.speed * 0.8, o = rnd(-6, 6), x = v.pos.x + s * f + c * o, z = v.pos.z + c * f - s * o;
+    if (!onRoad(x, z) || G.world.blocked(x, z, 0.5)) return;
+    if (Math.abs(x + 72) < 48 && Math.abs(z - 72) < 48) return; // nobody crosses next to the market
+    for (let k = 0; k < 30; k++) {
+      const p = list[Math.random() * list.length | 0];
+      if (p.dead || p.kind === 'mod' || p.jay > 0 || p.d < 25 || inView(p.pos.x, p.pos.z)) continue;
+      const to = o > 0 ? -8 : 8;
+      p.pos.set(x, 0, z); p.tx = x + c * to; p.tz = z - s * to;
+      p.h = p.move = Math.atan2(c * to, -s * to); p.jay = 12; p.lead = null; p.crossing = true;
+      p.panic = p.react = p.idle = p.stuck = p.wait = 0; p.v = p.speed = p.pace;
+      return;
+    }
+  }
   function populate(dt) {
     const w = G.world, pl = G.player;
     if (!w?.sidewalkPoint) return;
@@ -581,7 +709,7 @@ export function createPeople(G) {
 
   // ---------- drawing ----------
   function draw(p, dt) {
-    const b = p.body, seen = inView(p.pos.x, p.pos.z), mod = p.kind === 'mod';
+    const b = p.body, near = p.fly ? Math.hypot(p.pos.x - camX, p.pos.z - camZ) - 0.8 : p.d < 9 ? cover(p.pos.x, p.pos.z) : 9, seen = near > 0.6 && inView(p.pos.x, p.pos.z), mod = p.kind === 'mod';
     const carry = !p.dead && p.panic <= 0 && (p.umb || p.phone);
     p.arm += ((carry ? 1 : 0) - p.arm) * Math.min(1, dt * 7);
     const aiming = mod && !p.dead && p.aim > 0.05 && p.cover <= 0 && p.v < 3;
@@ -592,7 +720,7 @@ export function createPeople(G) {
       place(p);
       p.acc += dt;
       if (p.d < 25 || p.dead || ((frame + p.id) & 1)) {
-        pose.speed = p.anim; pose.dead = p.dead; pose.firing = aiming;
+        pose.speed = p.anim; pose.accel = p.a || 0; pose.dead = p.dead; pose.firing = aiming;
         pose.aimPitch = pitch;
         b.human.update(Math.min(p.acc, 0.12), pose);
         p.acc = 0;
@@ -605,10 +733,10 @@ export function createPeople(G) {
         }
       }
     } else if (!seen) return;
-    else crowdFigure(p);
+    else if (!(p.real && realFigure(p))) crowdFigure(p);
 
-    if (p.d < 60 && !(p.dead && p.t > 0.6) && nShade < shadeM.count) _m.makeTranslation(p.pos.x, 0.05, p.pos.z).toArray(shadeM.array, nShade++ * 16);
-    const umb = p.umb && carry && nUmb < umbM.count, tel = p.phone && carry && p.d < 60 && nPhone < phoneM.count, gun = aiming && nGun < gunM.count;
+    if (p.d < 60 && !(p.dead && p.t > 0.6 && !p.fly) && nShade < shadeM.count) shadeAt(p).toArray(shadeM.array, nShade++ * 16);
+    const umb = p.umb && carry && near > 1.5 && nUmb < umbM.count, tel = p.phone && carry && p.d < 60 && nPhone < phoneM.count, gun = aiming && nGun < gunM.count;
     if (!umb && !tel && !gun) return;
     const s = Math.sin(p.h), c = Math.cos(p.h);
     if (b?.hand) { b.hand.updateWorldMatrix(true, false); _hand.setFromMatrixPosition(b.hand.matrixWorld); }
@@ -624,11 +752,40 @@ export function createPeople(G) {
       else _m.compose(_hand, _q.setFromEuler(_e.set(-2.3, p.h, 0)), ONE).toArray(phoneM.array, nPhone++ * 16);
     } else _m.compose(_hand, _q.setFromEuler(_e.set(-pitch, p.h, 0)), ONE).toArray(gunM.array, nGun++ * 16);
   }
+  function shadeAt(p) { // by day the soft spot under the feet is drawn out into a shadow that points away from the sun
+    const s = G.sunDir, k = p.dead || !s ? 0 : G.dayK || 0;
+    if (k < 0.05) return _m.makeTranslation(p.pos.x, 0.05, p.pos.z);
+    const h = Math.hypot(s.x, s.z) || 1, dx = -s.x / h, dz = -s.z / h, len = Math.min(3.4, 1.7 * h / s.y) * k * p.size, half = (len + 0.75) / 0.84, c = len / 2, w = 1 - 0.32 * k;
+    return _m.set(dz * w, 0, dx * half, p.pos.x + dx * c, 0, 1, 0, 0.05, -dx * w, 0, dz * half, p.pos.z + dz * c, 0, 0, 0, 1);
+  }
+  function realFigure(p) { // same walk as in humans.js, without the small extras
+    const L = looks[p.look];
+    if (!L || L.n >= L.m.count) return false;
+    const i = L.n++, f = p.fall, v = p.anim, live = 1 - f, g = Math.min(1, v / 1.1) * live, r = Math.min(1, Math.max(0, (v - 2.3) / 2.3)), run = r * r * (3 - 2 * r);
+    const lie = f * p.fallDir * 1.5, size = p.size * (G.humans.CIVS[p.look]?.female ? 0.94 : 1), a = L.legs.array, b = L.arms.array;
+    let low = 0;
+    for (let k = 0; k < 2; k++) {
+      const ph = p.phase + k * Math.PI, sp = Math.sin(ph), up = Math.max(0, Math.cos(ph + 0.45)), o = i * 4 + k * 2;
+      const hip = g * ((0.4 + 0.36 * run) * sp + 0.05 + 0.18 * run) + f * (k ? 0.03 : 0.2), knee = 0.05 + g * ((0.98 + 0.75 * run) * up * Math.sqrt(up) + 0.1 * run) + f * (k ? 0.08 : 0.4);
+      a[o] = hip; a[o + 1] = knee;
+      low = Math.max(low, 0.43 * Math.cos(hip) + 0.415 * Math.cos(hip - knee));
+      b[o] = -g * (0.34 + 0.42 * run) * sp + f * (k ? 0.12 : -0.15); b[o + 1] = 0.16 + g * (0.12 + 1.3 * run + 0.18 * Math.max(0, -sp)) + f * 0.1;
+    }
+    if (p.arm > 0.02) { b[i * 4 + 2] = mix(b[i * 4 + 2], p.umb ? 0.25 : 0.55, p.arm); b[i * 4 + 3] = mix(b[i * 4 + 3], p.umb ? 1.95 : 1.75, p.arm); }
+    if (p.tum) { tumble(p, 0.9 * Math.cos(lie), 0.9 * Math.sin(lie)); _q.multiply(_ql.setFromEuler(_e.set(lie, 0, 0))); }
+    else { _q.setFromEuler(_e.set(lie + 0.05 * g + 0.12 * run * live, p.h, 0)); _p.copy(p.pos); }
+    _p.y += f * 0.14 - p.sink - (0.845 - low) * live * size; // the lower foot stays on the ground
+    _root.compose(_p, _q, _s.set(size * p.wide, size, size * p.wide)).toArray(L.m.array, i * 16);
+    return true;
+  }
   function crowdFigure(p) {
     if (nCrowd >= MAX) return;
     const i = nCrowd++, col = p.kind === 'mod' ? LAWCOL : COLOURS[p.look], f = p.fall, woman = !!G.humans?.CIVS?.[p.look]?.female, tall = p.size * (woman ? 0.94 : 1), wide = tall * p.wide * (woman ? 0.9 : 1);
-    _q.setFromEuler(_e.set(f * p.fallDir * 1.5, p.h, 0));
-    _root.compose(_p.set(p.pos.x, p.pos.y + f * 0.14 - p.sink, p.pos.z), _q, _s.set(wide, tall, wide));
+    const lie = f * p.fallDir * 1.5;
+    if (p.tum) { tumble(p, 0.9 * Math.cos(lie), 0.9 * Math.sin(lie)); _q.multiply(_ql.setFromEuler(_e.set(lie, 0, 0))); }
+    else { _q.setFromEuler(_e.set(lie, p.h, 0)); _p.copy(p.pos); }
+    _p.y += f * 0.14 - p.sink;
+    _root.compose(_p, _q, _s.set(wide, tall, wide));
     _root.toArray(bodyM.array, i * 16);
     if (woman) { _root.toArray(maneM.array, nMane * 16); for (let k = 0; k < 3; k++) maneC.array[nMane * 3 + k] = col[9 + k]; nMane++; }
     for (let k = 0; k < 3; k++) {
@@ -703,34 +860,41 @@ export function createPeople(G) {
     sayCd -= dt;
     fireT -= dt;
     rankT -= dt;
+    jayT -= dt;
+    puffs = 0;
     nCrowd = nMane = nShade = nUmb = nPhone = nGun = 0;
+    for (const L of looks) L.n = 0;
     readCamera();
     driving = !!pl.car && Math.abs(pl.car.speed) > 6;
     if (G.input?.fire && !pl.dead && fireT <= 0) { fireT = 0.6; scare(pl.pos.x, pl.pos.z, 18); }
-    populate(dt);
+    populate(dt); crossers(dt);
     if (rankT <= 0) { rankT = 0.25; rankPeople(); }
 
     fast.length = 0;
     const cars = G.vehicles?.list;
     if (cars) for (let i = 0; i < cars.length; i++) {
       const v = cars[i];
-      if (!v.dead && Math.abs(v.speed) > 5 && Math.abs(v.pos.x - pl.pos.x) < 110 && Math.abs(v.pos.z - pl.pos.z) < 110) fast.push(v);
+      if (!v.dead && Math.abs(v.speed) > (v.driver === 'player' ? 0.8 : 5) && Math.abs(v.pos.x - pl.pos.x) < 110 && Math.abs(v.pos.z - pl.pos.z) < 110) fast.push(v);
     }
 
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i], mod = p.kind === 'mod';
       const ox = p.pos.x - pl.pos.x, oz = p.pos.z - pl.pos.z, near = p.d = Math.hypot(ox, oz);
 
-      if (p.dead) { // short tumble: thrown, one small bounce, slide, still. humans.js plays the fall itself.
+      if (p.dead) { // thrown, tumbling, one small bounce, slide, still. humans.js plays the fall itself.
         p.t += dt;
-        p.vy -= 12 * dt;
+        p.vy -= GRAV * dt;
         p.pos.y += p.vy * dt;
-        if (p.pos.y <= 0) { p.pos.y = 0; p.vy = p.vy < -3 ? -p.vy * 0.22 : 0; }
-        const drag = Math.exp(-(p.pos.y > 0 ? 0.6 : 4) * dt);
+        if (p.fly) p.tum = p.turn * Math.min(1, p.t / p.fly);
+        if (p.pos.y <= 0) {
+          if (p.fly) { p.fly = p.tum = 0; if (p.vy < -4 && near < 40) { puff(p, 0.2); G.audio?.play?.('thud', 0.8, near); } }
+          p.pos.y = 0; p.vy = p.vy < -3 ? -p.vy * 0.22 : 0;
+        }
+        const drag = Math.exp(-(p.pos.y > 0 ? 0.3 : 2.6) * dt);
         p.kx *= drag; p.kz *= drag; p.spin *= drag;
         p.h += p.spin * dt;
         p.pos.x += p.kx * dt; p.pos.z += p.kz * dt;
-        if (Math.abs(p.kx) + Math.abs(p.kz) > 0.2) w?.collide?.(p.pos, p.radius);
+        if (Math.abs(p.kx) + Math.abs(p.kz) > 0.2 && w?.collide?.(p.pos, p.radius)) { p.kx *= 0.5; p.kz *= 0.5; }
         p.fall = Math.min(1, p.fall + dt * 1.6);
         p.sink = Math.max(0, p.t - 16) * 0.12; // the snow covers whoever is still in view
         if (p.t > 19 || near > 130 || (p.t > 9 && hidden(p.pos.x, p.pos.z))) remove(p); else draw(p, dt);
@@ -742,7 +906,7 @@ export function createPeople(G) {
         p.leaveT += dt;
         if (p.leaveT > 3 && (p.leaveT > 25 || hidden(p.pos.x, p.pos.z))) { remove(p); continue; }
       }
-      p.panic -= dt; p.react -= dt; p.idle -= dt; p.carCd -= dt; p.cover -= dt; p.back -= dt; p.think -= dt;
+      p.panic -= dt; p.react -= dt; p.idle -= dt; p.carCd -= dt; p.cover -= dt; p.back -= dt; p.think -= dt; p.jay -= dt;
       if (p.think <= 0) {
         const every = near > 50 ? 0.4 : 0.2;
         p.think = Math.max(p.think + every, every * 0.5);
@@ -752,8 +916,10 @@ export function createPeople(G) {
 
       // walk: calm people go where they face, runners and officers can side-step
       const bx = p.pos.x, bz = p.pos.z, scared = p.panic > 0;
-      p.v += (p.speed - p.v) * Math.min(1, dt * (mod || scared ? 9 : 4.5));
+      const v0 = p.v;
+      p.v += Math.max(-9 * dt, Math.min((mod ? 7 : scared ? 4 : 2.5) * dt, p.speed - p.v)); // legs need a moment to get up to speed
       if (p.v < 0.03) p.v = 0;
+      p.a = dt > 0 ? (p.v - v0) / dt : 0; // lean of the body follows how hard the legs push
       const dir = mod || scared ? p.move : p.h;
       p.pos.x += Math.sin(dir) * p.v * dt;
       p.pos.z += Math.cos(dir) * p.v * dt;
@@ -775,17 +941,14 @@ export function createPeople(G) {
       for (let j = 0; j < fast.length && p.carCd <= 0; j++) {
         const v = fast[j], dx = p.pos.x - v.pos.x, dz = p.pos.z - v.pos.z, s = Math.sin(v.h), c = Math.cos(v.h);
         const f = dx * s + dz * c, side = dx * c - dz * s;
-        const hw = (v.halfW || 1) + 0.4, hl = (v.halfL || 2.2) + 0.4;
+        const mine = v.driver === 'player', hw = (v.halfW || 1) + (mine ? 1 : 0.4), hl = (v.halfL || 2.2) + (mine ? 0.6 + Math.abs(v.speed) * 0.03 : 0.4);
         if (Math.abs(f) > hl || Math.abs(side) > hw) continue;
         p.carCd = 0.5;
-        if (v.driver === 'player' || (v.driver === 'mod' && !mod)) {
-          hit(p, Math.abs(v.speed) * 7, v.driver === 'player');
-          if (p.dead) {
-            p.kx = s * v.speed * 0.8; p.kz = c * v.speed * 0.8;
-            p.vy = 2 + Math.min(3.5, Math.abs(v.speed) * 0.16);
-            p.spin = (side >= 0 ? 1 : -1) * Math.min(6, Math.abs(v.speed) * 0.3);
-            p.fallDir = p.kx * Math.sin(p.h) + p.kz * Math.cos(p.h) >= 0 ? 1 : -1;
-          }
+        const a = Math.abs(v.speed), dir = v.speed < 0 ? -1 : 1;
+        if (mine) runOver(p, s * dir, c * dir, a, side * dir, hw);
+        else if (v.driver === 'mod' && !mod) {
+          hit(p, a * 7, false);
+          if (p.dead) launch(p, s * dir, c * dir, a, side * dir, hw);
         } else {
           const k = (hw - Math.abs(side)) * (side >= 0 ? 1 : -1);
           p.pos.x += c * k; p.pos.z -= s * k;
@@ -794,10 +957,13 @@ export function createPeople(G) {
       }
       draw(p, dt);
     }
+    if (smash) feedback();
     updateCoins(dt);
+    updateThings(dt);
 
     coat.count = face.count = cap.count = nCrowd; mane.count = nMane;
     arms.count = legs.count = nCrowd * 2;
+    for (const L of looks) { L.mesh.count = L.n; L.mesh.visible = L.n > 0; upload(L.m, L.n); upload(L.legs, L.n); upload(L.arms, L.n); }
     shade.count = nShade; umbrella.count = nUmb; phone.count = nPhone; pistol.count = nGun; cash.count = coins.length;
     upload(bodyM, nCrowd); upload(coatC, nCrowd); upload(skinC, nCrowd); upload(capC, nCrowd); upload(maneM, nMane); upload(maneC, nMane);
     upload(armM, nCrowd * 2); upload(armC, nCrowd * 2); upload(legM, nCrowd * 2); upload(legC, nCrowd * 2);
