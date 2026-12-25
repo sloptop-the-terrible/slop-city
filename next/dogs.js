@@ -33,33 +33,32 @@ export function createDogs(G) {
   function release(x, z, owner = null) {
     for (let i = 0; i < PACK && pack.length < MAX; i++) {
       const a = i / PACK * Math.PI * 2;
-      pack.push({ pos: new THREE.Vector3(x + Math.sin(a) * 2.5, 0, z + Math.cos(a) * 2.5), h: a, v: 0, owner, prey: null, preyId: null, think: Math.random() * 0.3, bite: 0, detour: 0, side: i & 1 ? 1 : -1, phase: Math.random() * 6, life: LIFE + Math.random() * 2 });
+      pack.push({ pos: new THREE.Vector3(x + Math.sin(a) * 2.5, 0, z + Math.cos(a) * 2.5), h: a, v: 0, owner, prey: null, think: Math.random() * 0.3, bite: 0, detour: 0, side: i & 1 ? 1 : -1, phase: Math.random() * 6, life: LIFE + Math.random() * 2 });
     }
     G.audio?.play?.('bark', 1, Math.hypot(x - G.player.pos.x, z - G.player.pos.z));
   }
   const alive = t => t.me ? !G.player.dead && !G.player.car : 'inCar' in t ? t.hp > 0 && !t.safe && !t.inCar : !t.dead;
   function choose(d) { // nearest real player on foot within 90 m, else the nearest of the crowd
-    let best = null, bestId = null, near = 90;
-    const look = (t, id = null) => { if (!alive(t)) return; const r = Math.hypot(t.pos.x - d.pos.x, t.pos.z - d.pos.z); if (r < near) { near = r; best = t; bestId = id; } };
-    G.remotes.forEach((r, id) => { if (id !== d.owner) look(r, id); });
+    let best = null, near = 90;
+    const look = t => { if (!alive(t)) return; const r = Math.hypot(t.pos.x - d.pos.x, t.pos.z - d.pos.z); if (r < near) { near = r; best = t; } };
+    G.remotes.forEach((r, id) => { if (id !== d.owner) look(r); });
     if (d.owner !== null) look(self);
     if (!best) { near = 45; G.people?.list?.forEach(look); }
-    d.prey = best; d.preyId = bestId; // a remote player is not in the crowd list: the hit must go over the wire
+    return best;
   }
   function bite(d) {
     d.bite = 0.7;
     G.audio?.play?.('bark', 0.8, Math.hypot(d.pos.x - G.player.pos.x, d.pos.z - G.player.pos.z));
     if (d.owner !== null) return; // the owner's phone counts
     const t = d.prey;
-    if (d.preyId !== null) G.hitRemote?.(d.preyId, 'inCar' in t && t.inCar ? 12 : 25);
-    else G.asReward(() => G.people?.hit?.(t, 25, true));
+    if ('inCar' in t) { for (const [id, r] of G.remotes) if (r === t) G.hitRemote?.(id, 12, 'dogs'); } else G.asReward(() => G.people?.hit?.(t, 25, true));
   }
   function update(dt) {
     for (let i = pack.length - 1; i >= 0; i--) {
       const d = pack[i];
       if ((d.life -= dt) <= 0) { pack.splice(i, 1); continue; }
       d.bite -= dt; d.detour -= dt;
-      if ((d.think -= dt) <= 0 || (d.prey && !alive(d.prey))) { d.think = 0.5; choose(d); }
+      if ((d.think -= dt) <= 0 || (d.prey && !alive(d.prey))) { d.think = 0.5; d.prey = choose(d); }
       let want = 0;
       if (d.prey) {
         const dx = d.prey.pos.x - d.pos.x, dz = d.prey.pos.z - d.pos.z, r = Math.hypot(dx, dz);
