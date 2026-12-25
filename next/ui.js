@@ -67,6 +67,9 @@ export function createUI(G) {
   const layer = el('div', body, 'touch', 'hide');
   const stick = el('div', layer, 'stick');
   const knob = el('i', stick);
+  const wheel = el('div', layer, 'steer');   // in a car: slide the thumb left and right
+  wheel.dataset.b = 'steer';
+  el('i', wheel, null, null, '\u25c0'); el('i', wheel, null, null, '\u25b6');
   const btns = el('div', layer, 'btns');
   const button = (name, text) => {
     const b = el('button', btns, null, name, text);
@@ -74,6 +77,9 @@ export function createUI(G) {
     return b;
   };
   button('fire', 'FIRE');
+  button('gas', 'GAS');
+  button('brk', 'BRAKE');
+  const bNos = button('nos', 'NITRO');
   const bJump = button('jump', 'JUMP');
   const bCar = button('car', 'CAR');
   button('swap', 'SWAP');
@@ -106,7 +112,6 @@ export function createUI(G) {
   const board = el('div', hud, 'board', 'hide');
   const boardRows = [0, 1, 2, 3, 4].map(() => { const r = el('div', board); return [r, el('span', r), el('b', r)]; });
   const lifeRow = el('div', board), lifePts = (el('span', lifeRow, null, null, 'This life'), el('b', lifeRow));
-  const toasts = el('div', hud, 'toasts'), streakBox = el('div', hud, 'streak');
   const speed = el('div', hud, 'speed', 'hide');
   const speedNum = el('span', speed, null, null, '0');
   const carName = el('small', speed, null, null, 'km/h');
@@ -210,6 +215,26 @@ export function createUI(G) {
     setTimeout(() => toast(gyroSeen ? 'Gyro is receiving data. It aims while you are on foot.' : 'No sensor data yet. If the prompt was blocked, allow Motion & Orientation Access.'), 1200);
   });
   setTimeout(() => { if (started && gyroSel.value === 'on' && !gyroSeen) toast('This browser sends no gyro data. Allow motion sensors for this site in the browser settings.'); }, 4000);
+  // Sliders: same look as the pickers. Values are stored and applied at once.
+  function slider(label, key, min, max, step, or, show) {
+    const row = el('label', settings, null, 'range', label), inp = el('input', row), out = el('output', row);
+    inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step;
+    let v = Number(saved(key, String(or))); if (!(v >= min && v <= max)) v = or;
+    inp.value = String(v);
+    out.textContent = show(v);
+    inp.addEventListener('input', () => {
+      v = Number(inp.value); if (!(v >= min && v <= max)) v = or;
+      out.textContent = show(v);
+      try { localStorage.setItem('slopcity.' + key, String(v)); } catch {}
+    });
+    return { row, inp };
+  }
+  const fovS = slider('Field of view', 'fov', 40, 95, 1, 52, v => v + '\u00b0');
+  fovS.inp.addEventListener('input', () => G.setFov?.(Number(fovS.inp.value)));
+  G.setFov?.(Number(fovS.inp.value));
+  let gyroSens = Number(saved('gyrosens', '1')); if (!(gyroSens >= 0.2 && gyroSens <= 3)) gyroSens = 1;
+  const gsS = slider('Gyro sensitivity', 'gyrosens', 0.2, 3, 0.05, 1, v => (Math.round(v * 100) / 100) + '\u00d7');
+  gsS.inp.addEventListener('input', () => { gyroSens = Number(gsS.inp.value); if (!(gyroSens >= 0.2 && gyroSens <= 3)) gyroSens = 1; });
   function applyScreen() {
     const root = document.documentElement, want = screenSel.value;
     if (want === 'off') return attempt(() => document.fullscreenElement && document.exitFullscreen());
@@ -229,8 +254,8 @@ export function createUI(G) {
   gear.addEventListener('click', () => toggleSheet(true));
   closeBtn.addEventListener('click', () => toggleSheet(false));
   sheet.addEventListener('click', e => { if (e.target === sheet) toggleSheet(false); });
-  el('div', settings, null, 'note', 'Controller: left stick moves, right stick looks. RT fire or gas, LT reverse, RB fire in a car, A jump or brake, X weapon, Y car, B horn, press right stick to change the view.');
-  el('div', panel, null, 'note keys', 'WASD move, mouse look and fire, E car, Space jump or brake, Q weapon, H horn, V view');
+  el('div', settings, null, 'note', 'Controller: left stick moves, right stick looks. RT fire or gas, LT reverse, RB fire and LB nitro in a car, A jump or drift, X weapon, Y car, B horn, press right stick to change the view.');
+  el('div', panel, null, 'note keys', 'WASD move, mouse look and fire, E car, Space jump or drift, Shift nitro, Q next weapon, G weapon menu, 1 to 9 weapon, H horn, V view');
 
   fetch('./board').then(r => r.json()).then(b => {
     if (!Array.isArray(b) || !b.length) return;
@@ -264,25 +289,41 @@ export function createUI(G) {
     gear.classList.remove('hide');
     G.start?.();
   });
+  // After an automatic update the player goes straight back into the city, without the title screen.
+  try {
+    const b = JSON.parse(sessionStorage.getItem('slopcity.back') || 'null');
+    sessionStorage.removeItem('slopcity.back');
+    if (b && Date.now() - b.t < 60000) {
+      G.comeBack = b; nameIn.value = String(b.name || '').slice(0, 16); if (Number.isInteger(b.skin)) G.skin = b.skin;
+      const go = () => G.booted ? form.requestSubmit() : setTimeout(go, 100);
+      go();
+      // full screen, sound and the iPhone sensors need a finger that lifts
+      addEventListener('pointerup', () => { attempt(() => G.audio?.resume?.()); allowMotion(true); if (matchMedia('(pointer:coarse)').matches && screenSel.value !== 'off') applyScreen(); }, { once: true });
+    }
+  } catch { /* the normal way through the title screen */ }
 
   // ---------------------------------------------------------------- input state
   const keys = new Set();
   const ptrs = new Map();   // pointerId -> {role, btn, x, y, sx, sy, moved}
   let sx = 0, sy = 0, mouseFire = false, clickFire = 0;
-  const pad = { x: 0, y: 0, fire: false, brake: false, held: [], t: 0 };
+  const pad = { x: 0, y: 0, fire: false, brake: false, nos: false, held: [], t: 0 };
 
   function sync() {
     const i = G.input;
     if (!i) return;
     const k = c => keys.has(c) ? 1 : 0;
     i.mx = clamp(sx + pad.x + (k('KeyD') | k('ArrowRight')) - (k('KeyA') | k('ArrowLeft')), -1, 1);
-    i.my = clamp(sy + pad.y + (k('KeyW') | k('ArrowUp')) - (k('KeyS') | k('ArrowDown')), -1, 1);
-    let fire = mouseFire || clickFire > 0 || pad.fire, brake = keys.has('Space') || pad.brake;
+    let fire = mouseFire || clickFire > 0 || pad.fire, brake = keys.has('Space') || pad.brake, nitro = keys.has('ShiftLeft') || pad.nos, pedal = 0;
     for (const p of ptrs.values()) {
       if (p.role === 'fire') fire = true;
       else if (p.role === 'jump') brake = true;
+      else if (p.role === 'gas') pedal++;
+      else if (p.role === 'nos') nitro = true;
+      else if (p.role === 'brk') pedal--;
     }
+    i.my = clamp(sy + pad.y + pedal + (k('KeyW') | k('ArrowUp')) - (k('KeyS') | k('ArrowDown')), -1, 1);
     i.fire = fire;
+    i.nitro = nitro;
     i.brake = brake && !!G.player?.car;
   }
   const flag = name => { if (G.input) G.input[name] = true; };
@@ -296,7 +337,7 @@ export function createUI(G) {
     pad.t = now;
     let g = null;
     try { g = [...navigator.getGamepads?.() || []].find(q => q?.connected && q.axes.length > 1); } catch {}
-    if (!g) { if (pad.held.length) { pad.x = pad.y = 0; pad.fire = pad.brake = false; pad.held = []; } return; }
+    if (!g) { if (pad.held.length) { pad.x = pad.y = 0; pad.fire = pad.brake = pad.nos = false; pad.held = []; } return; }
     const ax = i => { const v = g.axes[i] || 0, a = Math.abs(v); return a < 0.15 ? 0 : Math.sign(v) * (a - 0.15) / 0.85; };
     const bt = i => g.buttons[i]?.value || (g.buttons[i]?.pressed ? 1 : 0), car = !!G.player?.car;
     const now0 = g.buttons.map(b => b.pressed), hit = i => now0[i] && !pad.held[i];
@@ -304,6 +345,7 @@ export function createUI(G) {
     pad.y = clamp(-ax(1) * (car ? 0 : 1) + (car ? bt(7) - bt(6) : 0), -1, 1);
     pad.fire = car ? bt(5) > 0.3 : bt(7) > 0.3 || bt(5) > 0.3;
     pad.brake = !!now0[0];
+    pad.nos = !!now0[4];
     const lx = ax(2), ly = ax(3);
     if (lx || ly) look(lx * Math.abs(lx) * 620 * dt, ly * Math.abs(ly) * 480 * dt);
     if (hit(0)) jump();
@@ -324,10 +366,14 @@ export function createUI(G) {
     const a = (screen.orientation?.angle ?? window.orientation ?? 0) * Math.PI / 180, x = r.alpha || 0, y = r.beta || 0; // browsers send the x, y, z axes as alpha, beta, gamma; confirmed on a real phone, do not swap
     const right = x * Math.cos(a) - y * Math.sin(a), up = x * Math.sin(a) + y * Math.cos(a);
     if (Math.hypot(right, up) < 2) return; // a hand is never still
-    const k = Math.PI / 180 * dt * 1.3;
+    const k = Math.PI / 180 * dt * 1.3 * gyroSens;
     look(-up * k / 0.0046, -right * k / 0.0036);
   });
 
+  function steer(p) { // the further out, the harder the turn
+    const r = wheel.getBoundingClientRect(), d = (p.x - r.left) / r.width * 2 - 1;
+    sx = Math.abs(d) < 0.06 ? 0 : Math.sign(d) * Math.min(1, 0.35 + Math.abs(d) * 0.85);
+  }
   function moveStick(p) {
     let dx = p.x - p.sx, dy = p.y - p.sy;
     const d = Math.hypot(dx, dy);
@@ -348,7 +394,7 @@ export function createUI(G) {
     if (!p) return;
     ptrs.delete(id);
     p.btn?.classList.remove('dn');
-    if (p.role === 'move') dropStick();
+    if (p.role === 'move' || p.role === 'steer') dropStick();
     sync();
   }
   function releaseAll() {
@@ -363,6 +409,7 @@ export function createUI(G) {
   // ---------------------------------------------------------------- pointers
   layer.addEventListener('pointerdown', e => {
     e.preventDefault();
+    try { G.audio?.resume?.(); } catch {} // after an update or a phone call the sound needs a tap
     const x = e.clientX, y = e.clientY;
     if (e.pointerType === 'mouse' && document.pointerLockElement === layer) {
       mouseFire = !!(e.buttons & 1);
@@ -379,10 +426,11 @@ export function createUI(G) {
         p.role = b.dataset.b; p.btn = b;
         b.classList.add('dn');
         if (p.role === 'car') flag('enter');
-        else if (p.role === 'swap') flag('next');
+        else if (p.role === 'swap') setTimeout(() => { if (ptrs.get(e.pointerId) === p) { p.held = true; arsenal(true); } }, 300); // short tap: next weapon, hold: menu
         else if (p.role === 'horn') flag('horn');
         else if (p.role === 'jump') jump();
-      } else if (x < innerWidth / 2 && !stick.classList.contains('on')) {
+        else if (p.role === 'steer') steer(p);
+      } else if (!G.player?.car && x < innerWidth / 2 && !stick.classList.contains('on')) {
         p.role = 'move';
         stick.classList.add('on');
         stick.style.left = x + 'px';
@@ -404,6 +452,7 @@ export function createUI(G) {
     const dx = e.clientX - p.x, dy = e.clientY - p.y;
     p.x = e.clientX; p.y = e.clientY;
     if (p.role === 'move') { moveStick(p); sync(); }
+    else if (p.role === 'steer') { steer(p); sync(); }
     else if (p.role === 'look' || p.role === 'fire') look(dx, dy);
     else if (p.role === 'mouse') {
       if (Math.hypot(p.x - p.sx, p.y - p.sy) > 6) p.moved = true;
@@ -421,6 +470,8 @@ export function createUI(G) {
         attempt(() => layer.requestPointerLock?.());
       }
     }
+    const q = ptrs.get(e.pointerId);
+    if (q?.role === 'swap' && !q.held) flag('next');
     drop(e.pointerId);
     sync();
   });
@@ -444,6 +495,8 @@ export function createUI(G) {
     else if (e.code === 'KeyQ') flag('next');
     else if (e.code === 'KeyH') flag('horn');
     else if (e.code === 'KeyV') setView(true);
+    else if (e.code === 'KeyG') arsenal(menu.classList.contains('hide'));
+    else if (/^Digit[1-9]$/.test(e.code)) { G.selectWeapon?.(e.code[5] - 1); arsenal(false); }
     else if (e.code === 'Space') jump();
     sync();
   });
@@ -458,21 +511,59 @@ export function createUI(G) {
     setTimeout(() => d.remove(), ms);
     return d;
   }
-  const toast = t => { push(toasts, t, 2, 3200); };
-  const feed = t => {
-    const d = push(feedBox, t, 4, 6000);
-    if (G.name && String(t).includes(G.name)) d.className = 'mine';
-    else if (/^[^:]{1,24}: /.test(t)) d.className = 'say';   // street talk stays quieter than news
+  // Messages used to pop up in the middle of the screen. They sit in the feed line now, out of the way of the aim.
+  const toast = t => {
+    push(feedBox, String(t), 5, 4200);
+    trim('div:not(.pvp)', feedBox.querySelector('.pvp') ? 1 : 3);
   };
-  // Banner of a multikill or streak, read out by the announcer.
+  const HOW = { car: '\u{1F697}', dogs: '\u{1F415}', strike: '\u{1F680}' };
+  const trim = (sel, max) => { const l = feedBox.querySelectorAll(':scope>' + sel); for (let i = 0; i < l.length - max; i++) l[i].remove(); };
+  const feed = (t, k) => { // k: one player killed another
+    const d = push(feedBox, k ? '' : t, 9, k ? 10000 : 6000);
+    if (k) {
+      const meK = k.k === G.name, meV = k.v === G.name, name = (s, me) => el('b', d, null, me ? 'me' : '', String(s).slice(0, 16));
+      d.className = 'pvp' + (meK ? ' won' : meV ? ' lost' : '');
+      name(k.k, meK);
+      let pic = null;
+      if (!HOW[k.w]) try { pic = G.weaponPic(k.w); } catch { /* the skull is shown */ }
+      if (pic) { const i = el('img', d); i.alt = ' killed '; i.src = pic; } else el('i', d, null, null, HOW[k.w] || '\u{2620}');
+      name(k.v, meV);
+      const more = [k.d > 1 && k.d + ' m', k.r && 'REVENGE', k.e > 2 && 'ENDED ' + k.e, k.s > 2 && 'STREAK ' + k.s].filter(Boolean).join(' \u00b7 ');
+      if (more) el('small', d, null, null, more);
+      if (meV && !dead.classList.contains('hide')) deadText.textContent += '\n' + k.k + ' had ' + k.hp + ' HP left' + (k.d > 1 ? ', ' + k.d + ' m away' : '') + '.';
+      trim('.pvp', 3);
+    } else if (G.name && String(t).includes(G.name)) d.className = 'mine';
+    else if (/^[^:]{1,24}: /.test(t)) d.className = 'say';   // street talk stays quieter than news
+    trim('div:not(.pvp)', feedBox.querySelector('.pvp') ? 1 : 3);
+  };
+  // Weapon menu: a picture of every weapon, tap one to take it.
+  const menu = el('div', body, 'arsenal', 'hide'), grid = el('div', menu);
+  function arsenal(on) {
+    menu.classList.toggle('hide', !on);
+    if (!on) return;
+    attempt(() => document.exitPointerLock?.());
+    releaseAll();
+    grid.textContent = '';
+    (G.combat?.weapons || []).forEach((w, i) => {
+      const b = el('button', grid, null, (i === G.player.weapon ? 'on' : '') + (w.ammo < 1 ? ' out' : ''));
+      b.type = 'button';
+      const pic = el('img', b); pic.alt = ''; attempt(() => { pic.src = G.weaponPic(i); });
+      el('b', b, null, null, i + 1 + '  ' + w.name);
+      el('small', b, null, null, w.desc || '');
+      el('small', b, null, 'n', Number.isFinite(w.ammo) ? Math.floor(w.ammo) + ' / ' + w.max : 'no limit');
+      b.onclick = e => { e.stopPropagation(); G.selectWeapon?.(i); arsenal(false); };
+    });
+  }
+  menu.onclick = () => arsenal(false);
+  // Multikill and streak titles: a coloured line in the feed, read out by the announcer. Never across the middle of the picture.
   let streakT = 0;
   function streak(title, sub, level) {
-    streakBox.textContent = '';
-    const b = el('b', streakBox, null, 'l' + level, title);
-    b.style.fontSize = 24 + level * 5 + 'px';
-    el('small', streakBox, null, null, sub);
+    const d = push(feedBox, '', 5, 2600);
+    d.className = 'stk l' + level;
+    el('b', d, null, null, String(title));
+    if (sub) el('small', d, null, null, ' ' + String(sub));
     clearTimeout(streakT);
-    streakT = setTimeout(() => { streakBox.textContent = ''; }, 2600);
+    streakT = setTimeout(() => d.remove(), 2600);
     G.audio?.say?.(title);
   }
   function death(text) {
@@ -626,6 +717,10 @@ export function createUI(G) {
     if (ppl) for (const q of ppl) {
       if (q.kind === 'mod' && !q.dead) dot(q.pos.x, q.pos.z, 5 * u, '#a88bff');
     }
+    if (G.markers) for (const m of G.markers.values()) { // goals of the game, on the rim when far away
+      const dx = m.x - px, dz = m.z - pz, d = Math.hypot(dx, dz), k = d > range * 0.9 ? range * 0.9 / d : 1;
+      dot(px + dx * k, pz + dz * k, 11 * u, '#101216'); dot(px + dx * k, pz + dz * k, 8 * u, m.color || '#ffd24a');
+    }
     if (G.remotes) for (const r of G.remotes.values()) {
       if (!r.pos) continue;
       const dx = r.pos.x - px, dz = r.pos.z - pz, d = Math.hypot(dx, dz);
@@ -647,7 +742,7 @@ export function createUI(G) {
   }
 
   // ---------------------------------------------------------------- per frame
-  let tMap = 0, tSlow = 0, tBoard = 0, shownCash = 0, lastHp = 100, pain = 0, redness = 0;
+  let tMap = 0, tSlow = 0, tBoard = 0, shownCash = 0, lastHp = 100, pain = 0, redness = 0, wepSeen = -1;
   let frames = 0, fps = 0, fpsFrom = performance.now();
 
   function update(dt) {
@@ -694,16 +789,22 @@ export function createUI(G) {
 
     const g = G.combat?.weapons?.[p.weapon];
     setText(wep, g ? `${g.name}  ${Number.isFinite(g.ammo) ? g.ammo : '\u221e'}` : '');
+    if (g && p.weapon !== wepSeen) {
+      wepSeen = p.weapon;
+      if (!car) toast((g.icon ? g.icon + ' ' : '') + String(g.name) + (g.desc ? ' \u2014 ' + String(g.desc) : ''));
+    }
     setText(dist, G.world?.district?.(p.pos.x, p.pos.z) || '');
     const view = document.getElementById('game');
-    setText(net, (G.remotes?.size || 0) + 1 + ' online, ' + fps + ' fps\n' + ['LOW', 'MEDIUM', 'HIGH'][G.quality] + ' ' + view.width + '\u00d7' + view.height);
+    setText(net, (G.remotes?.size || 0) + 1 + ' online, ' + fps + ' fps' + (G.clock ? ', ' + G.clock : '') + '\n' + ['LOW', 'MEDIUM', 'HIGH'][G.quality] + ' ' + view.width + '\u00d7' + view.height);
 
     setClass(speed, 'hide', !car);
     setClass(bHorn, 'hide', !car);
     setClass(cross, 'hide', !!car);
-    setText(bJump, car ? 'BRAKE' : 'JUMP');
+    if (body.classList.contains('drive') !== !!car) { body.classList.toggle('drive', !!car); for (const id of [...ptrs.keys()]) drop(id); }
+    setText(bJump, car ? 'DRIFT' : 'JUMP');
     setText(bCar, car ? 'EXIT' : 'CAR');
     if (car) {
+      bNos.style.setProperty('--n', Math.round((car.nos ?? 0) * 100) + '%');
       setText(speedNum, String(Math.round(Math.abs(car.speed || 0) * 3.6)));
       setText(carName, 'km/h ' + (car.name || ''));
     }
